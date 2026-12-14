@@ -8,8 +8,8 @@
  * with empty hands. They punch trees, mine the ore rocks and shallow veins put in for the round (iron,
  * gold, diamonds, dropped as metal ready to craft: rooms/lavaOres.ts), gear up and build up while the
  * lava climbs from sea level. Fighting opens after 2 minutes of looting (PVP_AT) and the red
- * zone comes up round the island's edge, closing in stage by stage to a small safe zone somewhere on it
- * (zonesFor); the events come one after another (bounty, double points, hot zone) and at last the final
+ * zone comes up, a circle a little inside the island's edge, closing in stage by stage onto the island's
+ * high ground (zonesFor); the events come one after another (bounty, double points, hot zone) and at last the final
  * flood, which rises until nobody is left. Whoever dies drops all they carry. The last player standing
  * wins; everyone goes back to the lobby for the next round.
  *
@@ -22,8 +22,7 @@
  * under it burns (client survival), and the server takes out anyone left deep in it.
  */
 import { HEIGHT, SEA_LEVEL } from './constants.ts'
-import { hash32 } from './random.ts'
-import { LAVA_HALF, LAVA_STRIPS, islandDepth, lavaIsland, terrainHeight } from './worldgen.ts'
+import { LAVA_HALF, LAVA_STRIPS, islandGround, islandPeak, lavaIsland, terrainHeight } from './worldgen.ts'
 
 /** half the arena's side (96 x 96, every round: the user, 2026-12-14) */
 export const ARENA_HALF: number = LAVA_HALF
@@ -54,6 +53,12 @@ export const DOUBLE_END = 345
 export const HOT_AT = 360
 export const HOT_END = 420
 export const FLOOD_AT = 510
+/**
+ * (the user, 2026-12-14) someone who comes in while a round is on may still join it (on the island, with
+ * the starter kit) until half of it is over: the round's time is taken to the final flood (8:30), so up
+ * to 4:15; later they may only watch it (and play the next one). They may always watch instead.
+ */
+export const LATE_JOIN_UNTIL = FLOOD_AT / 2
 /** after the flood starts: one block every this many seconds */
 const FLOOD_STEP = 1.6
 /** share of the climb (base to top) done by the time the flood starts */
@@ -128,57 +133,139 @@ export const ANNOUNCEMENTS: { at: number; title: string; sub: string }[] = [
 
 /*
  * The red zone (the user, 2026-12-14): none while everyone loots and mines (the lava sea is the map's
- * edge then). When fighting opens it stands round the island's edge; then it closes in stages, each
- * into a smaller safe zone somewhere inside the last (sometimes the middle, sometimes off to a side:
- * the round's own, zonesFor), with a pause between, down to a small final zone before the flood.
+ * edge then). Then (the user, the same day: a circle, not a square; not in the middle at once but from
+ * the island's edge, closing toward the middle step by step): when fighting opens it is a circle a little
+ * inside the island's coast (the coast and the island's corners red), then it closes in stages, each into
+ * a smaller circle inside the last, with a pause between, down to a small final circle before the flood.
+ * Where the circles go (the user, the same day: the island's middle is low, and the lava had it, and the
+ * final circle with it, long before the flood: toward the high ground instead): onto the island's best
+ * high ground, the land that stays over the lava longest (the middle wins a tie), worked out from the last
+ * circle back (zonesFor).
  * Outside it hurts (the browser: 2 a second; the server burns down anyone far outside).
  */
 
 /** the zone comes up round the island's edge as fighting opens */
 export const ZONE_AT = PVP_AT
-/** each stage: closing from `from` to `to` seconds into a safe zone of `share` of the island's half side */
+/** each stage: closing from `from` to `to` seconds into a safe circle of radius `share` of the island's half side */
 export const ZONE_STAGES: readonly { from: number; to: number; share: number }[] = [
   { from: 180, to: 240, share: 0.62 },
   { from: 270, to: 330, share: 0.4 },
   { from: 390, to: 440, share: 0.22 },
   { from: 460, to: 500, share: 0 }
 ]
-/** the final zone's half side (9 x 9) */
-export const ZONE_MIN = 4
+/** the first circle stands this far inside the island's half side (on the 96 island: radius 42) */
+export const ZONE_EDGE_IN = 6
+/** the final circle's radius (about 10 blocks across) */
+export const ZONE_MIN = 5
 
-/** a zone: its middle (x, z: block edges) and half side */
-export type Zone = { x: number; z: number; half: number }
+/** a zone: a circle, its middle (x, z: block edges) and radius */
+export type Zone = { x: number; z: number; r: number }
+
+/** the columns inside a circle of radius r round a block edge, as (dx, dz) pairs (made once a radius) */
+const discs = new Map<number, Int8Array>()
+const discOf = (r: number) => {
+  let disc = discs.get(r)
+  if (disc) return disc
+  const at: number[] = []
+  const n = Math.ceil(r)
+  for (let j = -n; j < n; j++) for (let i = -n; i < n; i++) if ((i + 0.5) ** 2 + (j + 0.5) ** 2 <= r * r) at.push(i, j)
+  disc = Int8Array.from(at)
+  discs.set(r, disc)
+  return disc
+}
 
 /**
- * The round's zones: [0] the island's edge, then each stage's safe zone, each inside the one before
- * and on the island's land (a zone reaching off the coast is moved back toward the last one's middle).
- * The same on the server and in the browser (from the seed and the round); worked out once a round.
+ * The round's zones: [0] a little inside the island's edge, then each stage's safe circle, each inside
+ * the one before. They go to the high ground: the last stage's circle first, where the most of its land
+ * is still over the lava when the flood comes (then the highest ground; then the nearest the island's
+ * middle); then each stage before it, round the next one, where the most of its land is still over the
+ * lava when it is left (the next stage closing in). The same on the server and in the browser (from the
+ * seed and the round's island and lava); worked out once a round (a few milliseconds).
  */
-export const zonesFor = (seed: number, a: { cx: number; cz: number; half: number }, round: number): Zone[] => {
-  const salt = hash32((Math.floor(seed * 4294967296) >>> 0) ^ Math.imul(round + 1, 0x9e3779b9) ^ Math.imul(a.cx, 73856093) ^ Math.imul(a.cz, 19349663))
-  const zones: Zone[] = [{ x: a.cx, z: a.cz, half: a.half }]
-  const ashore = (x: number, z: number, half: number) => {
-    for (let k = 0; k < 8; k++) {
-      const px = k === 0 || k === 4 || k === 5 ? x - half : k === 1 || k === 6 || k === 7 ? x + half - 1 : x
-      const pz = k === 2 || k === 4 || k === 6 ? z - half : k === 3 || k === 5 || k === 7 ? z + half - 1 : z
-      if (islandDepth(seed, a, px, pz) < 1) return false
+export const zonesFor = (seed: number, a: { cx: number; cz: number; half: number; base: number; top: number; cap: number }): Zone[] => {
+  const n = ZONE_STAGES.length
+  const r0 = Math.max(ZONE_MIN + n + 2, a.half - ZONE_EDGE_IN)
+  const radii = [r0]
+  // (each stage a little smaller than the last on the smallest island too)
+  for (let k = 1; k <= n; k++) radii.push(Math.max(ZONE_MIN + n - k, Math.round(a.half * ZONE_STAGES[k - 1].share)))
+  // the ground in the first circle's square
+  const side = 2 * r0 + 2
+  const x0 = a.cx - r0 - 1
+  const z0 = a.cz - r0 - 1
+  const ground = new Int16Array(side * side)
+  for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) ground[j * side + i] = islandGround(seed, a, x0 + i, z0 + j)
+  // a circle's land over the lava (dry) and its highest ground (hi)
+  let dry = 0
+  let hi = 0
+  const measure = (cx: number, cz: number, disc: Int8Array, level: number) => {
+    dry = 0
+    hi = -1
+    for (let q = 0; q < disc.length; q += 2) {
+      const i = cx + disc[q] - x0
+      const j = cz + disc[q + 1] - z0
+      if (i < 0 || j < 0 || i >= side || j >= side) continue
+      const g = ground[j * side + i]
+      if (g < 0) continue
+      if (g + 1 > level) dry++
+      if (g > hi) hi = g
     }
-    return true
   }
-  for (let k = 1; k <= ZONE_STAGES.length; k++) {
-    const last = zones[k - 1]
-    // (each stage a little smaller than the last on the smallest island too: 10, 6, 5, 4 there)
-    const half = Math.max(ZONE_MIN + ZONE_STAGES.length - k, Math.round(a.half * ZONE_STAGES[k - 1].share))
-    const room = Math.max(0, last.half - half)
-    let x = last.x + Math.round(((hash32(salt + k * 2) / 4294967296) * 2 - 1) * room)
-    let z = last.z + Math.round(((hash32(salt + k * 2 + 1) / 4294967296) * 2 - 1) * room)
-    for (let n = 0; n < 64 && !ashore(x, z, half); n++) {
-      x += Math.sign(last.x - x)
-      z += Math.sign(last.z - z)
+  const zones: Zone[] = new Array(n + 1)
+  zones[0] = { x: a.cx, z: a.cz, r: r0 }
+  for (let k = n; k >= 1; k--) {
+    const r = radii[k]
+    const disc = discOf(r)
+    // the lava when the circle is left: the next stage closing in (the last: the flood)
+    const level = lavaLevelAt(k < n ? ZONE_STAGES[k].from : FLOOD_AT, a.base, a.top, a.cap)
+    // inside the first circle; round the next one (it inside this)
+    const reach = r0 - r
+    const next = k < n ? zones[k + 1] : null
+    const round = next ? r - next.r : 0
+    const xa = next ? Math.floor(next.x - round) : a.cx - reach
+    const xb = next ? Math.ceil(next.x + round) : a.cx + reach
+    const za = next ? Math.floor(next.z - round) : a.cz - reach
+    const zb = next ? Math.ceil(next.z + round) : a.cz + reach
+    let best: Zone | null = null
+    let bestDry = -1
+    let bestHi = -1
+    let bestMid = Infinity
+    for (let cz = za; cz <= zb; cz++)
+      for (let cx = xa; cx <= xb; cx++) {
+        const mid = (cx - a.cx) ** 2 + (cz - a.cz) ** 2
+        if (mid > reach * reach || (next && (cx - next.x) ** 2 + (cz - next.z) ** 2 > round * round)) continue
+        measure(cx, cz, disc, level)
+        if (dry > bestDry || (dry === bestDry && (hi > bestHi || (hi === bestHi && mid < bestMid)))) {
+          bestDry = dry
+          bestHi = hi
+          bestMid = mid
+          best = { x: cx, z: cz, r }
+        }
+      }
+    if (!best && next) {
+      // (no block edge fits both: the point on the way from the next one's middle toward the island's)
+      const d = Math.hypot(a.cx - next.x, a.cz - next.z) || 1
+      best = { x: next.x + ((a.cx - next.x) * round) / d, z: next.z + ((a.cz - next.z) * round) / d, r }
     }
-    zones.push({ x, z, half })
+    zones[k] = best ?? { x: a.cx, z: a.cz, r }
   }
   return zones
+}
+
+/** (x, z) inside the zone's circle, or within `extra` of it */
+export const insideZone = (x: number, z: number, zone: Zone, extra = 0) => {
+  const dx = x - zone.x
+  const dz = z - zone.z
+  const r = Math.max(0, zone.r + extra)
+  return dx * dx + dz * dz <= r * r
+}
+
+/** a random spot (block column) inside the circle, `inset` from its edge (into `out`) */
+export const spotInZone = (zone: Zone, inset: number, out: { x: number; z: number }) => {
+  const r = Math.max(0.5, zone.r - inset) * Math.sqrt(Math.random())
+  const ang = Math.random() * Math.PI * 2
+  out.x = Math.floor(zone.x + Math.cos(ang) * r)
+  out.z = Math.floor(zone.z + Math.sin(ang) * r)
+  return out
 }
 
 /** the red zone at `t` (into `out`; nothing allocated), or null: not up yet */
@@ -194,14 +281,14 @@ export const zoneAt = (t: number, zones: readonly Zone[], out: Zone): Zone | nul
       const b = zones[k + 1]
       out.x = a.x + (b.x - a.x) * f
       out.z = a.z + (b.z - a.z) * f
-      out.half = a.half + (b.half - a.half) * f
+      out.r = a.r + (b.r - a.r) * f
       return out
     }
   }
   const z = zones[k]
   out.x = z.x
   out.z = z.z
-  out.half = z.half
+  out.r = z.r
   return out
 }
 
@@ -232,12 +319,14 @@ export const zoneLine = (t: number): { label: string; left: number } | null => {
 
 /**
  * The arena of round `n`: its island (sim/worldgen.ts lavaIsland, in strip n). The lava starts just
- * under sea level; it climbs to a little over the highest ground before the flood. The same on the
+ * under sea level; it climbs toward a little over the island's highest ground (islandPeak: its real
+ * land, not the rougher hi the island was chosen by, which stood well over it and had the whole island
+ * under the lava before the flood on many islands), most of the way there by the flood. The same on the
  * server and in the browser.
  */
 export const arenaFor = (seed: number, n: number): Arena => {
   const isle = lavaIsland(seed, n % LAVA_STRIPS)
-  const top = Math.min(HEIGHT - 32, isle.hi + 5)
+  const top = Math.min(HEIGHT - 32, islandPeak(seed, isle) + 5)
   return { cx: isle.cx, cz: isle.cz, half: isle.half, base: SEA_LEVEL - 1, top, cap: top + CAP_OVER_TOP }
 }
 

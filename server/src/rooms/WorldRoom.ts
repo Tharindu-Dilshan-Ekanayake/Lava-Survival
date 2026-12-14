@@ -82,7 +82,8 @@ type AttackPlayerMessage = { seq?: number; target?: string; crit?: boolean }
 type TradeMessage = { seq?: number; mobId?: number; index?: number }
 type RideMessage = { push?: unknown }
 /** a bow shot: the look direction and how far the bow was drawn (0..1) */
-type ShootMessage = { seq?: number; dx?: number; dy?: number; dz?: number; power?: number }
+/** (lag: how long ago the shooter saw the others where they aimed, ms: the browser's drawing in the past and its ping) */
+type ShootMessage = { seq?: number; dx?: number; dy?: number; dz?: number; power?: number; lag?: number }
 type GuardMessage = { on?: boolean; ry?: number }
 type SeqMessage = { seq?: number }
 type DeadMessage = { seq?: number; dead?: boolean }
@@ -286,7 +287,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private isleOwner(sessionId: string) {
     return this.players.get(sessionId)?.key ?? `guest:${sessionId}`
   }
-  /** One Block: visitors on another island's ground (by session): ghosts, kept out of everyone else's view */
+  /** One Block: visitors on another island's ground; Lava Survival: players watching the round (by session): ghosts, kept out of everyone else's view */
   private ghosts = new Set<string>()
   /** a player's ghost state follows where they stand (called as they move): hidden from the others at once, shown again when they are home */
   private updateGhost(id: string, p: { x: number; z: number }) {
@@ -296,6 +297,20 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     if (!now) {
       this.ghosts.delete(id)
       this.reveal(this.state.players.get(id)!, p.x, p.z, PLAYER_VIEW)
+      return
+    }
+    this.ghosts.add(id)
+    const me = this.state.players.get(id)
+    if (me) for (const c of this.clients) if (c.sessionId !== id) c.view?.remove(me as never)
+  }
+  /**
+   * Lava Survival: a player watching the round is a ghost where they look from (hidden from everyone at
+   * once; shown again by the next view pass, wherever they are by then)
+   */
+  private setGhost(id: string, on: boolean) {
+    if (on === this.ghosts.has(id)) return
+    if (!on) {
+      this.ghosts.delete(id)
       return
     }
     this.ghosts.add(id)
@@ -931,7 +946,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg) return
-      this.session.shoot(p, Number(msg.dx), Number(msg.dy), Number(msg.dz), Number(msg.power), pd.inv)
+      // (the shot comes up to half a tick after the last: the trail is that much behind it)
+      this.session.shoot(p, Number(msg.dx), Number(msg.dy), Number(msg.dz), Number(msg.power), pd.inv, (Number(msg.lag) || 0) / 1000 - SIM_STEP / 2000)
       this.ack(client, pd, msg.seq)
     },
 
@@ -1113,6 +1129,19 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       if (id && !EMOTE_ID_RE.test(id)) return
       p.emote = id
       p.emoteAt = id ? Date.now() : 0
+    },
+
+    // Lava Survival: watch the round (out of it, or waiting in the lobby) or stop; on: who is still in it
+    lava_watch: (client: Client, msg: { on?: unknown }) => {
+      this.active(client)
+      if (!this.lava || !msg || typeof msg !== 'object') return
+      this.lava.watch(client.sessionId, msg.on === true)
+    },
+
+    // Lava Survival: came in while a round is on: into it (only in its first half: the match checks)
+    lava_late: (client: Client) => {
+      this.active(client)
+      this.lava?.late(client.sessionId)
     }
   }
 
@@ -1375,7 +1404,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         isBot: id => !!this.bots?.has(id),
         botMessage: (id, type, msg) => this.bots?.message(id, type, msg),
         syncBots: (players, lobby) => this.bots?.sync(players, lobby),
-        fillBots: players => this.bots?.fill(players)
+        fillBots: players => this.bots?.fill(players),
+        setGhost: (id, on) => this.setGhost(id, on)
       })
       this.bots = new LavaBots({
         state: this.state,

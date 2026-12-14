@@ -38,6 +38,7 @@ import {
   HOT_AT,
   HOT_EVERY,
   HOT_HALF,
+  LATE_JOIN_UNTIL,
   LOBBY_SECONDS,
   LOBBY_SOLO_SECONDS,
   LOBBY_Y,
@@ -58,11 +59,13 @@ import {
   hotOn,
   inBuildZone,
   insideBorder,
+  insideZone,
   lavaLevelAt,
   lobbyPlace,
   lobbySpot,
   overLobby,
   pvpOn,
+  spotInZone,
   zoneAt,
   zoneEditable,
   zoneNext,
@@ -100,6 +103,8 @@ export type LavaHost = {
   syncBots(players: number, lobby: boolean): void
   /** a round is starting: bots up to the room's fill with its players */
   fillBots(players: number): void
+  /** a player watching the round (on): unseen by everyone, untouched where they look from (WorldRoom ghosts) */
+  setGhost(id: string, on: boolean): void
 }
 
 /** server's own lava check: feet this deep for this long, and the browser is told to burn them down */
@@ -183,7 +188,7 @@ export class LavaMatch {
   private seeding: { chunks: [number, number][]; next: number } | null = null
   /** the round's red zone: its stages (sim/lava.ts zonesFor) and where it is now (filled in place) */
   private zones: Zone[] = []
-  private zoneNow: Zone = { x: 0, z: 0, half: 0 }
+  private zoneNow: Zone = { x: 0, z: 0, r: 0 }
   /** where the red zone is this step (null: not closing in yet) */
   private zoneCur: Zone | null = null
   /** taken down by another player, still in the round: seconds until they are back on the island */
@@ -192,6 +197,10 @@ export class LavaMatch {
   private guard = new Map<string, number>()
   /** burnt down by the server's own check (deep in the lava, far outside the zone): out, whoever hit them last */
   private burnt = new Set<string>()
+  /** backSpot's try (filled in place) */
+  private backAt = { x: 0, z: 0 }
+  /** players watching the round (out of it, or waiting in the lobby): ghosts where they look from */
+  private watchers = new Set<string>()
 
   /** the room just opened: the lobby island (once), then the first arena */
   start() {
@@ -244,6 +253,7 @@ export class LavaMatch {
   }
 
   left(id: string) {
+    this.watchers.delete(id)
     this.down.delete(id)
     this.guard.delete(id)
     this.burnt.delete(id)
@@ -330,23 +340,27 @@ export class LavaMatch {
   }
 
   /**
-   * where a player taken down comes back: inside the red zone (the island's square before it closes in),
-   * on open ground (not a treetop, not a pool) at least BACK_ABOVE over the lava, as far as can be from
-   * everyone else still in the round; with none left, the highest place at least BACK_LEAST over it.
-   * null: nowhere is left (they are out)
+   * where a player taken down comes back: inside the red zone's circle (the island's square before it
+   * comes up), on open ground (not a treetop, not a pool) at least BACK_ABOVE over the lava, as far as
+   * can be from everyone else still in the round; with none left, the highest place at least BACK_LEAST
+   * over it. null: nowhere is left (they are out)
    */
   private backSpot(id: string, level: number, zone: Zone | null) {
     const a = this.arena
     const w = this.host.world
-    const cx = zone ? zone.x : a.cx
-    const cz = zone ? zone.z : a.cz
-    const half = Math.max(1, (zone ? zone.half : a.half) - 3)
+    const half = Math.max(1, a.half - 3)
+    const at = this.backAt
     let best: { x: number; y: number; z: number } | null = null
     let bestD = -1
     let high: { x: number; y: number; z: number } | null = null
     for (let k = 0; k < BACK_TRIES; k++) {
-      const x = Math.floor(cx + (Math.random() * 2 - 1) * half)
-      const z = Math.floor(cz + (Math.random() * 2 - 1) * half)
+      if (zone) spotInZone(zone, 3, at)
+      else {
+        at.x = Math.floor(a.cx + (Math.random() * 2 - 1) * half)
+        at.z = Math.floor(a.cz + (Math.random() * 2 - 1) * half)
+      }
+      const x = at.x
+      const z = at.z
       if (!insideBorder(x + 0.5, z + 0.5, a.cx, a.cz, a.half - 3)) continue
       const top = w.topY(x, z)
       if (top < 0 || top + 1 < level + BACK_LEAST) continue
@@ -471,7 +485,7 @@ export class LavaMatch {
       const lost =
         feet < level - DEEP ||
         !insideBorder(p.x, p.z, a.cx, a.cz, a.half + ISLAND_SLACK) ||
-        (zone !== null && !insideBorder(p.x, p.z, zone.x, zone.z, zone.half + ZONE_SLACK))
+        (zone !== null && !insideZone(p.x, p.z, zone, ZONE_SLACK))
       const d = lost ? (this.deepFor.get(id) ?? 0) + dt : 0
       this.deepFor.set(id, d)
       if (d >= DEEP_SECONDS) {
@@ -495,7 +509,7 @@ export class LavaMatch {
     if ((this.lobbyCheck -= dt) > 0) return
     this.lobbyCheck = 1
     for (const id of this.members()) {
-      if (this.alive.has(id)) continue
+      if (this.alive.has(id) || this.watchers.has(id)) continue
       const p = this.host.state.players.get(id)
       if (!p || p.dead) continue
       const feet = p.y - EYE_HEIGHT
@@ -592,7 +606,7 @@ export class LavaMatch {
     if (this.seeding) this.seedStep(Infinity)
     this.round++
     this.arena = arenaFor(this.host.seed, this.round)
-    this.zones = zonesFor(this.host.seed, this.arena, this.round)
+    this.zones = zonesFor(this.host.seed, this.arena)
     this.fillArena()
     this.phase = PHASE_ROUND
     this.t = 0
@@ -691,6 +705,9 @@ export class LavaMatch {
     this.down.clear()
     this.guard.clear()
     this.burnt.clear()
+    // (anyone still watching the last round is seen again: by now their browser looks from the lobby)
+    for (const id of this.watchers) this.host.setGhost(id, false)
+    this.watchers.clear()
     this.inZone.clear()
     this.zoneCur = null
     const next = this.round + 1
@@ -719,6 +736,10 @@ export class LavaMatch {
       this.emptyHands(id)
       const at = this.lobbyFor(id)
       this.host.setSpawn(id, at)
+      // (the user, 2026-12-14) up from the island (or the death screen, or watching the round); someone
+      // already about the lobby stays where they are (the new countdown no longer takes them to its start)
+      const p = this.host.state.players.get(id)
+      if (p && !p.dead && p.y - EYE_HEIGHT > LOBBY_Y - 12 && overLobby(p.x, p.z, this.lobby.x, this.lobby.z)) continue
       this.goTo(id, at, 'lobby')
     }
     this.publish()
@@ -814,12 +835,17 @@ export class LavaMatch {
     this.send(id, 'lava_banner', { title: 'BOUNTY ON YOU!', sub: 'Everyone can see where you are' })
   }
 
-  /** the hot zone: inside the red zone's third safe zone (still safe when the hot zone ends) */
+  /** the hot zone: its whole square inside the red zone's third safe circle (still safe when the hot zone ends) */
   private pickHotZone() {
-    const z = this.zones[3] ?? { x: this.arena.cx, z: this.arena.cz, half: HOT_HALF + 1 }
-    const span = Math.max(0, z.half - HOT_HALF - 1)
-    this.ls.hx = Math.floor(z.x + (Math.random() * 2 - 1) * span)
-    this.ls.hz = Math.floor(z.z + (Math.random() * 2 - 1) * span)
+    const z = this.zones[3]
+    const cx = z ? z.x : this.arena.cx
+    const cz = z ? z.z : this.arena.cz
+    // (the square's corners: HOT_HALF and a half block out each way, rounding: one more)
+    const span = z ? Math.max(0, z.r - (HOT_HALF + 1) * Math.SQRT2 - 1) : 0
+    const d = span * Math.sqrt(Math.random())
+    const ang = Math.random() * Math.PI * 2
+    this.ls.hx = Math.floor(cx + Math.cos(ang) * d)
+    this.ls.hz = Math.floor(cz + Math.sin(ang) * d)
   }
 
   private give(id: string, n: number, why: string) {
@@ -884,6 +910,57 @@ export class LavaMatch {
   }
   isAlive(id: string) {
     return this.alive.has(id)
+  }
+
+  /**
+   * (the user, 2026-12-14) a player out of the round, or waiting in the lobby while it is on, watches it
+   * (on) or stops (off). Watching, their browser looks from behind whoever they follow and sends that
+   * place as theirs (so the island's players, blocks and items reach them), while the room keeps them a
+   * ghost there: seen by nobody, picking nothing up, never hit. On: they are sent who is still in the
+   * round and where (lava_watch { list }); an empty list: there is nothing to watch.
+   */
+  watch(id: string, on: boolean) {
+    if (this.host.isBot(id)) return
+    if (!on || this.phase !== PHASE_ROUND || this.alive.has(id)) {
+      if (this.watchers.delete(id)) this.host.setGhost(id, false)
+      if (on) this.send(id, 'lava_watch', { list: [] })
+      return
+    }
+    this.watchers.add(id)
+    this.host.setGhost(id, true)
+    const list: { id: string; name: string; x: number; y: number; z: number }[] = []
+    for (const o of this.alive) {
+      const p = this.host.state.players.get(o)
+      if (p && !p.dead) list.push({ id: o, name: this.host.nameOf(o), x: p.x, y: p.y, z: p.z })
+    }
+    this.send(id, 'lava_watch', { list })
+  }
+
+  /**
+   * (the user, 2026-12-14) a player who came in while the round is on joins it, while less than half of it
+   * is over (LATE_JOIN_UNTIL): onto the island inside the red zone, away from everyone, with the starter kit
+   * and a moment nobody can hurt them, as one taken down comes back. Never twice in a round (out is out).
+   */
+  late(id: string) {
+    if (this.host.isBot(id) || this.phase !== PHASE_ROUND || this.t >= LATE_JOIN_UNTIL) return
+    if (this.alive.has(id) || this.entrants.has(id)) return
+    const p = this.host.state.players.get(id)
+    if (!p || p.dead) return
+    const at = this.backSpot(id, this.level, this.zoneCur)
+    if (!at) return
+    if (this.watchers.delete(id)) this.host.setGhost(id, false)
+    this.alive.add(id)
+    this.entrants.set(id, this.host.nameOf(id))
+    this.points.set(id, 0)
+    this.emptyHands(id)
+    this.starterKit(id)
+    this.guard.set(id, this.t + BACK_GUARD)
+    this.deepFor.delete(id)
+    this.host.setSpawn(id, this.lobbyFor(id))
+    this.host.session.playerSpawned(id, at.x, at.z)
+    this.goTo(id, at, 'arena')
+    this.host.chat(`${this.host.nameOf(id)} joined the round!`)
+    this.publish()
   }
 }
 

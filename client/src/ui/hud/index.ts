@@ -110,9 +110,17 @@ export default class Hud {
       <h2>You died!</h2>
       <p class="death-sub hidden"></p>
       <button id="respawn" class="button" disabled>Respawn</button>
+      <button id="death-watch" class="button hidden">Spectate</button>
       <button id="death-menu" class="button">Title Screen</button>`
     document.body.appendChild(this.death)
     this.respawnButton = this.death.querySelector('#respawn') as HTMLButtonElement
+    this.watchButton = this.death.querySelector('#death-watch') as HTMLButtonElement
+    // Lava Survival: out of the round, watch it instead (the player stays dead; Back to Lobby is on the watcher's panel)
+    this.watchButton.addEventListener('click', () => {
+      if (this.waiting) return
+      this.death.classList.add('hidden')
+      this.onWatch?.()
+    })
     this.death.querySelector('#death-menu')?.addEventListener('click', () => {
       this.hideDeath()
       this.onTitle?.()
@@ -266,6 +274,7 @@ export default class Hud {
     this.waiting = !!this.waitFor?.()
     this.countdown = 0
     this.setDeathText(this.waiting ? '' : this.deathTitle, '')
+    this.watchButton.classList.add('hidden')
     this.death.classList.remove('hidden')
     this.respawnButton.disabled = true
     this.respawnButton.textContent = this.waiting ? '...' : this.respawnLabel
@@ -349,6 +358,14 @@ export default class Hud {
     p.textContent = sub
     p.classList.toggle('hidden', !sub)
   }
+
+  /** Lava Survival: the death screen offers to watch the round (out of it while others still play) */
+  offerWatch(on: boolean) {
+    this.watchButton.classList.toggle('hidden', !on)
+  }
+  /** Lava Survival: Spectate was pressed (the death screen is gone; the player is still dead) */
+  onWatch: (() => void) | null = null
+  private watchButton: HTMLButtonElement
 
   get deathOpen() {
     return !this.death.classList.contains('hidden')

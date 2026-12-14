@@ -147,9 +147,18 @@ const lava = new LavaMode(scene, control, {
   out: (title, sub) => ui.hud.setDeathText(title, sub),
   hold: label => ui.hud.holdRespawn(label),
   ended: () => {
-    if (ui.playing && ui.hud.deathOpen) ui.hud.respawnNow()
-  }
+    // (a player out of the round and watching it is still dead: back to life in the lobby too)
+    if (ui.playing && (ui.hud.deathOpen || control.survival.dead)) ui.hud.respawnNow()
+  },
+  offerWatch: on => ui.hud.offerWatch(on),
+  leaveWatch: () => {
+    if (ui.playing && control.survival.dead) ui.hud.respawnNow()
+  },
+  poseOf: id => network.remotePlayers.poseOf(id),
+  blockAt: (x, y, z) => terrain.getBlock(x, y, z)
 })
+// out of the round: the death screen's Spectate watches it (lava/index.ts)
+ui.hud.onWatch = () => lava.startWatch()
 network.onRoom = room => lava.attach(room)
 // dying in a round: the death screen waits for the match's word (out, or back on the island soon)
 ui.hud.waitFor = () => lava.awaitWord()
@@ -750,6 +759,8 @@ let lastTick = 0
   frameClock.now = now
 
   control.update(now)
+  // Lava Survival: watching the round, the camera is the watcher's (before the land and the network: they follow it)
+  lava.watchCamera(camera, delta)
   titleWorld?.update(delta, core.contextLost)
   terrain.update()
   network.update()
@@ -840,9 +851,9 @@ let lastTick = 0
   selfState.held = control.inventory.held?.id ?? ''
   selfState.off = control.inventory.offhand?.id ?? ''
   selfState.alive = !control.survival.dead
-  const view = thirdPerson.update(delta, now, ui.playing && lava.inLobby && !control.survival.dead, selfState)
+  const view = thirdPerson.update(delta, now, ui.playing && lava.inLobby && !lava.watching && !control.survival.dead, selfState)
   // the first-person hand: only what it holds (no arm), and not while the player sees themselves
-  handState.visible = ui.playing && !control.survival.dead && !ui.sleeping && !screenOpen && !thirdPerson.active
+  handState.visible = ui.playing && !control.survival.dead && !lava.watching && !ui.sleeping && !screenOpen && !thirdPerson.active
   handState.heldId = control.inventory.held?.id ?? null
   handState.mining = control.mining
   handState.speed = selfState.speed

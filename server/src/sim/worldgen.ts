@@ -788,6 +788,38 @@ export const islandDepth = (seed: number, i: { cx: number; cz: number; half: num
 /** the highest the land may stand this far inside the coast: the shore slopes down to the lava */
 const shoreCap = (d: number) => SEA_LEVEL + 1 + Math.floor(d * 2)
 
+/**
+ * the island's ground at (x, z) as shapeIsland leaves it (y of the top block: the shore cut down, a pond
+ * by the shore filled), or -1: the lava sea. Players' digging and building aside (the red zone looks for
+ * high ground by it: sim/lava.ts zonesFor)
+ */
+export const islandGround = (seed: number, i: { cx: number; cz: number; half: number }, x: number, z: number) => {
+  const d = islandDepth(seed, i, x, z)
+  if (d < 0) return -1
+  const h = terrainHeight(seed, x, z)
+  const cap = shoreCap(d)
+  return h > cap ? cap : h < SEA_LEVEL && d < 5 ? SEA_LEVEL : h
+}
+
+const peakCache = new WeakMap<LavaIsland, number>()
+/**
+ * the island's highest ground (islandGround, every column). LavaIsland's hi is a rougher number (every
+ * 8th column of the square, the sea round the coast and the cut shore too: it can stand well over the
+ * land), good for choosing the island; the lava's climb is set by this (sim/lava.ts arenaFor)
+ */
+export const islandPeak = (seed: number, i: LavaIsland) => {
+  const had = peakCache.get(i)
+  if (had !== undefined) return had
+  let peak = SEA_LEVEL
+  for (let z = i.cz - i.half - 1; z <= i.cz + i.half + 1; z++)
+    for (let x = i.cx - i.half - 1; x <= i.cx + i.half + 1; x++) {
+      const g = islandGround(seed, i, x, z)
+      if (g > peak) peak = g
+    }
+  peakCache.set(i, peak)
+  return peak
+}
+
 /** a tree stays on the island: well inside its coast (its crown too), its ground not cut by the shore */
 const lavaTreeKept = (seed: number, isle: LavaIsland, t: Tree) => {
   const d = islandDepth(seed, isle, t.x, t.z)

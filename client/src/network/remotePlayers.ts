@@ -226,6 +226,22 @@ export default class RemotePlayers {
   private peakCalls = 0
   private peakTris = 0
 
+  /** where another player is drawn now (the eye, x y z, and ry), or undefined: not in view */
+  poseOf(id: string): { readonly x: number; readonly y: number; readonly z: number; readonly ry: number } | undefined {
+    return this.tracked.get(id)
+  }
+
+  /** how far in the past the others are drawn (ms: the mean of their tracks; 100 when nobody is in view). Per shot, not per frame */
+  viewDelay() {
+    let sum = 0
+    let n = 0
+    for (const s of this.tracked.values()) {
+      sum += s.track.delay
+      n++
+    }
+    return n ? sum / n : 100
+  }
+
   /** after each frame is drawn (main): what it cost, for the avatar governor */
   drawn(calls: number, tris: number) {
     if (calls > this.peakCalls) this.peakCalls = calls

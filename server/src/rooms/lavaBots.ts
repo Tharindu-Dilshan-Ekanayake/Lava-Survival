@@ -22,7 +22,7 @@ import { findPath } from '../sim/pathfind.ts'
 import type { GameSession } from '../sim/session.ts'
 import { KIND_CODE, SHAPE_KIND, SHAPE_OPEN } from '../sim/shapes.ts'
 import type { VoxelWorld } from '../sim/voxel.ts'
-import { PVP_AT, insideBorder, type Zone } from '../sim/lava.ts'
+import { PVP_AT, insideZone, type Zone } from '../sim/lava.ts'
 import type { LavaMatch } from './lavaMatch.ts'
 import { PlayerState, type WorldState } from './schema/WorldState.ts'
 
@@ -350,7 +350,7 @@ export class LavaBots {
     // the lava and the red zone hurt (the match's own check burns it down when far in)
     const zone = match.zone
     if (feet < level - 0.1) this.damage(b, LAVA_HURT * dt)
-    else if (zone && !insideBorder(p.x, p.z, zone.x, zone.z, zone.half)) this.damage(b, ZONE_HURT * dt)
+    else if (zone && !insideZone(p.x, p.z, zone)) this.damage(b, ZONE_HURT * dt)
     if (p.dead) return
     // health back slowly
     if (b.health < HP && this.time - b.hurtAt > REGEN_AFTER && (b.regen += dt) >= REGEN_EVERY) {
@@ -413,9 +413,9 @@ export class LavaBots {
     // ground is left, it stays (on its tower) until the red zone itself is on it
     const goal = match.zoneGoal
     const zone = match.zone
-    const outNow = !!zone && !insideBorder(p.x, p.z, zone.x, zone.z, Math.max(1, zone.half - 0.5))
-    if (goal && !insideBorder(p.x, p.z, goal.x, goal.z, Math.max(1.5, goal.half - 2))) {
-      if (b.mode === 'walk' && b.goal && insideBorder(b.goal.x, b.goal.z, goal.x, goal.z, goal.half - 1)) return
+    const outNow = !!zone && !insideZone(p.x, p.z, zone, -0.5)
+    if (goal && !insideZone(p.x, p.z, goal, -2)) {
+      if (b.mode === 'walk' && b.goal && insideZone(b.goal.x, b.goal.z, goal, -1)) return
       const spot = this.spotIn(goal, safe) ?? (outNow ? this.spotIn(goal, level + 1) : null)
       if (spot) return this.walk(b, spot.x, spot.y, spot.z, 'walk')
     }
@@ -467,7 +467,7 @@ export class LavaBots {
     // nothing near: off somewhere else on the island (inside the zone)
     if (b.mode === 'walk' && b.goal) return
     const a = match.arenaNow
-    const area = goal ?? { x: a.cx, z: a.cz, half: a.half - 6 }
+    const area = goal ?? { x: a.cx, z: a.cz, r: a.half - 6 }
     const spot = this.spotIn(area, safe)
     if (spot) this.walk(b, spot.x, spot.y, spot.z, 'walk')
   }
@@ -847,7 +847,7 @@ export class LavaBots {
       for (let dz = -8; dz <= 8; dz += 2) {
         const x = fx + dx
         const z = fz + dz
-        if (zone && !insideBorder(x + 0.5, z + 0.5, zone.x, zone.z, zone.half)) continue
+        if (zone && !insideZone(x + 0.5, z + 0.5, zone)) continue
         const top = w.topY(x, z) + 1
         if (top > bestY + 1 && top > level + 1) {
           bestY = top
@@ -883,9 +883,11 @@ export class LavaBots {
   private spotIn(z: Zone, minFeet: number) {
     const w = this.host.world
     for (let k = 0; k < 12; k++) {
-      const r = Math.max(1, z.half * 0.6)
-      const x = Math.floor(z.x + (Math.random() * 2 - 1) * r)
-      const zz = Math.floor(z.z + (Math.random() * 2 - 1) * r)
+      // (well inside the circle: 0.6 of its radius)
+      const r = Math.max(1, z.r * 0.6) * Math.sqrt(Math.random())
+      const ang = Math.random() * Math.PI * 2
+      const x = Math.floor(z.x + Math.cos(ang) * r)
+      const zz = Math.floor(z.z + Math.sin(ang) * r)
       const top = w.topY(x, zz)
       if (top + 1 >= minFeet) return { x: x + 0.5, y: top + 1, z: zz + 0.5 }
     }

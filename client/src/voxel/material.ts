@@ -73,6 +73,8 @@ uniform sampler2D map;
 /** lights carried in hands: xyz where, w its level (0-15); uHeldN how many (0: the check is skipped) */
 uniform vec4 uHeld[${MAX_HELD}];
 uniform float uHeldN;
+/** Lava Survival's red zone: the safe circle's middle (x, z) and radius, w how strongly (0: no zone) */
+uniform vec4 uZone;
 ${LIGHT_CURVE}
 varying vec2 vUv;
 varying vec2 vRep;
@@ -113,6 +115,17 @@ void main() {
     #endif
     gl_FragColor = vec4(grade(t.rgb * color), 1.0);
   #endif
+  // Lava Survival (the user, 2026-12-14: the red zone clear to see): outside the safe square the land is
+  // red, its edge a bright red line on the ground (pixel steps, 8 a block, like the blocks)
+  if (uZone.w > 0.0) {
+    vec2 q = floor(vWorld.xz * 8.0 + 0.01) / 8.0;
+    float outside = length(q + 0.0625 - uZone.xy) - uZone.z;
+    if (outside > 0.0) {
+      float l = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.3 + l * 0.95, l * 0.16, l * 0.1), 0.72 * uZone.w);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0, 0.18, 0.08), (1.0 - step(0.375, outside)) * 0.9 * uZone.w);
+    }
+  }
   #include <fog_fragment>
 }
 `
@@ -127,7 +140,8 @@ export const terrainUniforms: { [k: string]: THREE.IUniform } = {
   uPlantFar: { value: 64 },
   // a flat array, not Vector4s: three would copy those into a new flat array at every upload
   uHeld: { value: new Float32Array(MAX_HELD * 4) },
-  uHeldN: { value: 0 }
+  uHeldN: { value: 0 },
+  uZone: { value: new THREE.Vector4(0, 0, 0, 0) }
 }
 
 export const opaqueMaterial = new THREE.ShaderMaterial({

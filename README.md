@@ -97,6 +97,24 @@ is only the pause menu now.
   round: the lava (feet at its surface or in a lava block as they died), the server's own burn (deep in
   the lava, far outside the red zone or off the island), or a death with nobody to blame (the red zone's
   edge, a fall, hunger).
+- **Out: watch or go back** (the user, 2026-12-14; `startWatch`, `watchCamera` in `client/src/lava/index.ts`,
+  `watch` in `server/src/rooms/lavaMatch.ts`). The death screen of a player out of a round that is still on
+  has **Spectate** under **Back to Lobby**. Watching, the camera follows a player still in the round from
+  4.6 blocks behind and 1.7 over their eye (easing round as they turn, kept out of the ground), with a
+  small panel at the bottom: "SPECTATING", their name between two arrows (or the arrow keys, A / D) and
+  Back to Lobby; the player's own hearts, hotbar, crosshair and phone controls are hidden. The browser
+  sends the camera's place as the player's, so the island's players, blocks and items reach it, and the
+  room keeps the watcher a **ghost** there (the One Block visitors' ghosts: seen by nobody, picking
+  nothing up, never hit). Who is still in the round is asked every 3 s (`lava_watch`); nobody left, or
+  the round's end: back to the lobby. Control does nothing while watching (`watching`), so the body stays
+  where it is.
+- **Coming in while a round is on** (the user, 2026-12-14; `LATE_JOIN_UNTIL` in `server/src/sim/lava.ts`,
+  `late` in `lavaMatch.ts`): the lobby shows "A ROUND IS ON". In the round's first half (its time taken
+  to the final flood, 8:30: up to 4:15) it offers **Join the round (J)**, with the time left to join, and
+  **Spectate (V)**; a joiner lands on the island as one taken down comes back (inside the red zone, away
+  from everyone, the starter kit, 3 s nobody can hit them). After that, Spectate only ("Half of it is
+  over: watch it, then play the next one"). Nobody joins twice in a round (out is out). And a player who
+  waited in the lobby is no longer moved to the lobby's start when the next lobby begins (`prepare`).
 - **The map: an island in a sea of lava** (the user, 2026-12-14; `GEN_LAVA`, `lavaIsland`,
   `shapeIsland` in `server/src/sim/worldgen.ts`). Lava Survival worlds are generation "version" 200
   (like One Block's void: it travels with the seed, so the server and every browser make the same land;
@@ -112,8 +130,10 @@ is only the pause menu now.
   it has no buildings, villages or dig sites (its riches are the round's own). Walking off the edge is
   falling into the lava (the browser burns the player; the server burns down anyone deep in it or off the
   island). While everyone waits, the server makes the next island (36 chunks, 2 a step). What may be
-  built, the start spots, the red zone and the hot zone go with it; the lava climbs to just over its
-  highest ground.
+  built, the start spots, the red zone and the hot zone go with it; the lava climbs toward 5 blocks over
+  its highest ground (`islandPeak` in `server/src/sim/worldgen.ts`: the real land, the shore cut down;
+  the rough height the island is chosen by stood 5-13 blocks over it on many islands, and had the whole
+  island under the lava before the flood), 72% of the way there by the flood.
 - **Autumn** (the user, 2026-12-14: an Autumn biome, oaks with red leaves, maples orange, birches
   yellow). Every tree on an island, the land's own and the ones planted each round, is an oak, a maple
   or a birch (3 : 2 : 2 by where it stands, `autumnWood` in `worldgen.ts`; no cacti). The colours are
@@ -206,17 +226,27 @@ is only the pause menu now.
   for the kill), double points 5:00 (45 s), hot zone 6:00 (+1 every 3 s inside the gold square), final
   zone by 8:20, final flood 8:30. Kill = 1 point, win = +5. Last player standing wins.
 - **The red zone** (the user, 2026-12-14; `ZONE_STAGES`, `zonesFor`, `zoneAt` in `server/src/sim/lava.ts`):
-  none while everyone loots and mines (the lava sea is the map's edge then). At 2:00 it stands round the
-  island's edge, then closes in stages, each into a smaller safe zone somewhere inside the last
-  (sometimes the middle, sometimes off to a side: from the seed and the round, the same on the server
-  and in every browser, and always on the island's land), with a pause between:
+  none while everyone loots and mines (the lava sea is the map's edge then). It is a **circle** (the
+  user, the same day: not a square, and not in the middle at once but from the edge inward).
+  At 2:00 it comes up a little inside the island's coast (radius 42 on the 96 island: the coast and the
+  island's rounded corners are red), then closes in stages, each into a smaller circle inside the last,
+  with a pause between. The circles go to the **high ground** (the user, the same day: the island's
+  middle is low, and the lava had it, and the final circle with it, long before the flood):
+  the final circle first, where the most of its land is still over the lava when the flood comes (then
+  the highest ground, then the nearest the middle), then each stage before it round the next one, where
+  the most of its land is over the lava when the next stage starts closing. Worked out from the seed and
+  the round's island and lava, the same on the server and in every browser (about 6 ms a round). On 40
+  test rounds every circle had dry land when it closed, the final one on 37 (the other 3: flat islands,
+  their highest ground +8 to +11, all under before 8:20; before this, the final circle was under the lava
+  when it closed on 13 of 15).
 
-  | stage | closes | safe zone (half side, of the island's 48) |
+  | stage | closes | safe circle (radius) |
   |---|---|---|
-  | 1 | 3:00-4:00 | 30 (61 x 61) |
-  | 2 | 4:30-5:30 | 19 (39 x 39) |
-  | 3 | 6:30-7:20 | 11 (23 x 23; the hot zone is inside this one) |
-  | final | 7:40-8:20 | 4 (9 x 9) |
+  | up | 2:00 | 42 (the island's half side 48, less 6) |
+  | 1 | 3:00-4:00 | 30 |
+  | 2 | 4:30-5:30 | 19 |
+  | 3 | 6:30-7:20 | 11 (the hot zone's square is inside this one) |
+  | final | 7:40-8:20 | 5 (about 10 across) |
 
   Each closing has its banner ("RED ZONE CLOSING!", "FINAL ZONE!", a reed horn); the sidebar says when
   the zone closes next or how long it is closing, and "OUTSIDE THE ZONE!" flashing while outside it.
@@ -226,7 +256,10 @@ is only the pause menu now.
   and the faintest white between; from a tower it stands at the tower's height; `nextFragment`, one draw
   call, its mesh only 9 blocks tall round the player), until the final zone.
 - **The red zone's wall** is drawn as a wall of heat (the user, 2026-12-14; `borderFragment` in
-  `client/src/lava/index.ts`, one draw call), in chunky pixels (8 a block) like the blocks round it:
+  `client/src/lava/index.ts`, one draw call; a 96-sided open cylinder, 192 triangles, its pattern laid
+  along the circle by angle), in chunky pixels (8 a block) like the blocks round it, and the land outside
+  the circle is tinted red with a bright red line at its edge (`uZone` in `client/src/voxel/material.ts`,
+  in the terrain's own shader: no extra draw call):
   - pixel flames lick 1 to 4.5 blocks up off the lava all along its foot, so where the zone is shows
     from across the island as a ring of fire;
   - a warm glow from the ground (from the player's feet down), fading out 10 blocks over their feet:
@@ -593,6 +626,24 @@ All original or everyday names, every texture painted in code.
   to draw (the view zooms in), let go to shoot. Power grows with the draw (full after 1 s, 6 to 9
   damage); arrows fly in an arc and drop where they land, to be picked up again. The server traces
   every shot. The off hand's arrows are used first.
+  **Hitting someone a little way off** (the user, 2026-12-14; `ARROW_*`, `traceArrow` in
+  `server/src/sim/combat.ts`, `shoot` in `server/src/sim/session.ts`):
+  - Flatter and faster than Java's (80 blocks a second, gravity 12, was 55 and 20). Over 20 blocks the
+    arrow drops 0.4 of a block (was 1.4), over 30 blocks 0.9 (was 3.3), and gets there in 0.4 s (was 0.6).
+    Aim at the body to 30 blocks, at the head to 40. Thrown eggs and splash potions fly as before.
+  - The trace looks for what it hits every quarter block. A full-draw step is 1.3 blocks, more than a body
+    is deep or a wall is thick; one look a step let arrows pass through both.
+  - Aimed where the shooter saw them: the browser says how far behind its view of the others is (its ping,
+    `room.ping` every 5 s, and drawing them in the past), at most 0.35 s. The server traces against where
+    each player stood then (a trail of their last 10 ticks), each walking on as the arrow flies the way
+    they were going, so leading a runner works.
+  - The blow lands if, by the arrow's arrival (as the shooter saw it), they went no more than 0.8 of a
+    block to a side of where it met them (a dodge), or 3 along its way (running toward or away still
+    takes it). Before, anyone more than 1.5 blocks from where they stood when it was shot was missed.
+    A player is 0.8 wide to an arrow (0.6 to everything else).
+  - Checked on the server's own session code: hits standing at 25 and 30 (body) and 40 (head), walking
+    away and running at the shooter at 25, a strafing runner led at 25 and 30; misses unled strafing,
+    aimed 1.5 to the side, and turning back as it flies.
 - **Off hand**: any item (a shield, a torch, arrows); it shows at the lower left. **X** (or the
   ⇄ touch button, top right; not in Lava Survival) swaps it with the held item. Right-click with a hand that has no use
   there (a pickaxe, a sword, nothing) places the off-hand block: mine with a pickaxe and drop torches
@@ -2178,6 +2229,14 @@ each push to the live platform and (once `LEGION_DEPLOY_TOKEN_STAGE` exists) to 
 `https://lava-survival.play.bloxity.io` (prod) and `https://lava-survival.dev.play.bloxity.io` (dev);
 the HTTP API at `https://lava-survival.host.bloxity.io` (the game socket always goes through the
 matchmaker, never there).
+
+Boxity scales an idle game to zero pods. Then the HTTP API answers 503 ("game backend unreachable
+(scaled to zero, starting, or not deployed)", without CORS headers, so the browser only sees a failed
+fetch) and does **not** start a pod; only the matchmaker does (`resolveEndpoint`, which answers
+`cold: true`). So an API call that cannot reach the server (or gets 502 / 503 / 504) wakes the backend
+once through the matchmaker, then tries again up to 3 times 1.5 s apart (`wakeBackend` in
+`client/src/network/api.ts`; at most one wake every 10 s). Without it the loading screen said "Could not
+reach the server: trying again..." for ever.
 
 1. **Server image.** `server/Dockerfile` builds the game server (node 24 alpine, runs as
    the non-root `node` user, node is PID 1 so SIGTERM reaches it). The workflow pushes it to

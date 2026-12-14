@@ -4514,6 +4514,64 @@ body.mobile.portrait .lava-count { top: 40%; }
 .lr-sub { margin-top: 4px; font-size: 18px; color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
 .lr-mine { margin-top: 12px; font-size: 15px; color: #fff; }
 .death .death-sub { margin: -18px 0 24px; font-size: 1.2rem; text-shadow: 2px 2px 0 #3f0000; }
+
+/* watching the round (the user, 2026-12-14): out of it, or come in while it is on. The player's own bars,
+   hotbar, crosshair and phone controls go; a small dark-rock panel at the bottom names who is followed,
+   with arrows to switch and the way back to the lobby */
+body.lava-watching .hud,
+body.lava-watching .bag,
+body.lava-watching .cross-hair,
+body.lava-watching .click-play,
+body.lava-watching .touch-ui { display: none !important; }
+.lava-watch,
+.lava-late {
+  position: fixed;
+  z-index: 3;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 18px 10px;
+  text-align: center;
+  color: #fff;
+  white-space: nowrap;
+  background: linear-gradient(rgba(34, 10, 4, 0.82), rgba(60, 16, 4, 0.66));
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 2px rgba(255, 170, 0, 0.6), 0 0 22px rgba(255, 90, 0, 0.3);
+  text-shadow: 2px 2px 0 #3f3f3f;
+}
+.lava-watch { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
+.lava-late { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+.lava-watch.hidden,
+.lava-late.hidden,
+.lava-late .hidden { display: none; }
+.lw-title,
+.ll-title { font-size: 13px; letter-spacing: 0.14em; color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
+.lw-row { display: flex; align-items: center; gap: 12px; }
+.lw-name { min-width: 9em; font-size: clamp(18px, 2.4vw, 26px); color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; }
+.lw-prev,
+.lw-next {
+  width: 40px;
+  height: 36px;
+  font: inherit;
+  font-size: 16px;
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(#8b8b8b, #6f6f6f);
+  border: 2px solid;
+  border-color: #c6c6c6 #3b3b3b #3b3b3b #c6c6c6;
+}
+.lw-prev:hover,
+.lw-next:hover { color: #ffffa0; border-color: #fff; }
+.lw-sub,
+.ll-sub { font-size: 12px; color: #e0d0c0; }
+.lava-watch .button,
+.lava-late .button { width: auto; min-width: 0; height: 34px; margin: 0; padding: 0 16px; font-size: 14px; }
+.ll-row { display: flex; gap: 8px; }
+body.mobile .lw-sub { display: none; }
+body.mobile .lava-late { bottom: auto; top: 40%; }
 .death .death-sub.hidden { display: none; }
 
 body.mobile .lava-side { font-size: 12px; min-width: 140px; padding: 0 0 5px; top: calc(56px + env(safe-area-inset-top, 0px)); }

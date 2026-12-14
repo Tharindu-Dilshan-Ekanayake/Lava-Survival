@@ -78,6 +78,40 @@ export class ApiError extends Error {
 }
 
 const TIMEOUT_MS = 8000
+/** a wake is asked again only after this long */
+const WAKE_GAP_MS = 10000
+/** the longest a call waits for the matchmaker's wake answer */
+const WAKE_WAIT_MS = 15000
+/** tries of the call after a wake, this far apart (a cold pod takes a moment to answer) */
+const WAKE_TRIES = 3
+const WAKE_PAUSE_MS = 1500
+
+let waking: Promise<void> | null = null
+let wokeAt = 0
+
+/**
+ * Boxity scales an idle game to zero pods. Then <id>.host.bloxity.io answers 503 (without CORS
+ * headers, so fetch throws) and does NOT start a pod; only the matchmaker does. One resolve (the
+ * same call a join makes) starts the backend; null when there is nothing to wake (local dev, no SDK)
+ * or a wake was asked a moment ago.
+ */
+const wakeBackend = (): Promise<void> | null => {
+  const sdk = boxity.sdk
+  if (!HOSTING_ID || !sdk) return null
+  if (waking) return waking
+  if (Date.now() - wokeAt < WAKE_GAP_MS) return null
+  wokeAt = Date.now()
+  waking = Promise.race([
+    sdk.net.resolveEndpoint(HOSTING_ID).then(
+      () => undefined,
+      e => console.warn('[api] could not wake the game server', e)
+    ),
+    new Promise<void>(res => setTimeout(res, WAKE_WAIT_MS))
+  ]).finally(() => {
+    waking = null
+  })
+  return waking
+}
 
 /** auth: true needs a token; 'optional' sends one when signed in */
 const call = async <T>(path: string, opts: { auth?: boolean | 'optional'; body?: unknown } = {}): Promise<T> => {
@@ -88,20 +122,33 @@ const call = async <T>(path: string, opts: { auth?: boolean | 'optional'; body?:
     if (token) headers.authorization = `Bearer ${token}`
   }
   if (opts.body !== undefined) headers['content-type'] = 'application/json'
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
-  let res: Response
-  try {
-    res = await fetch(apiBase() + path, {
-      method: opts.body !== undefined ? 'POST' : 'GET',
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      signal: ctrl.signal
-    })
-  } catch {
-    throw new ApiError('offline', 'server unreachable')
-  } finally {
-    clearTimeout(timer)
+  const send = async () => {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+    try {
+      return await fetch(apiBase() + path, {
+        method: opts.body !== undefined ? 'POST' : 'GET',
+        headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        signal: ctrl.signal
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  // no answer, or the gateway's "backend unreachable" (502 / 503 / 504)
+  const reached = (r: Response | null): r is Response => !!r && r.status !== 502 && r.status !== 503 && r.status !== 504
+  let res = await send().catch(() => null)
+  if (!reached(res)) {
+    // maybe a backend scaled to zero: wake it and try again
+    const wake = wakeBackend()
+    if (!wake) throw new ApiError('offline', 'server unreachable')
+    await wake
+    for (let i = 0; i < WAKE_TRIES && !reached(res); i++) {
+      if (i) await new Promise(r => setTimeout(r, WAKE_PAUSE_MS))
+      res = await send().catch(() => null)
+    }
+    if (!reached(res)) throw new ApiError('offline', 'server unreachable')
   }
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
   if (res.status === 401) throw new ApiError('signin', data?.error ?? 'sign in to use this')

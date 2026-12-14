@@ -149,6 +149,8 @@ export default class Control {
   active = false
   /** single player pause menu: everything frozen */
   paused = false
+  /** Lava Survival: watching the round (lava/index.ts): the body stays where it is and the camera is the watcher's */
+  watching = false
 
   body: Body = { x: 8, y: 80, z: 8, vx: 0, vy: 0, vz: 0, onGround: false, hitWall: false, hitCeiling: false }
 
@@ -173,8 +175,8 @@ export default class Control {
   eyeInLava = false
   /** Lava Survival: the rising lava's surface (y); everything under it is lava. -Infinity: none */
   lavaSheet = -Infinity
-  /** Lava Survival: the border square (outside it hurts); null: none */
-  border: { cx: number; cz: number; half: number } | null = null
+  /** Lava Survival: the red zone's safe circle (outside it hurts); null: none */
+  border: { cx: number; cz: number; r: number } | null = null
   private borderTimer = 0
   /** Lava Survival, on the lobby island: falls do not hurt */
   safeFall = false
@@ -1599,7 +1601,7 @@ export default class Control {
     if (this.inLava && fire > 0) this.survival.damage(Math.max(1, Math.round(4 * fire)))
     // Lava Survival: outside the border, 2 damage a second
     const bd = this.border
-    if (bd && (Math.abs(this.body.x - bd.cx) > bd.half || Math.abs(this.body.z - bd.cz) > bd.half)) {
+    if (bd && (this.body.x - bd.cx) ** 2 + (this.body.z - bd.cz) ** 2 > bd.r * bd.r) {
       this.borderTimer += dt
       if (this.borderTimer >= 1) {
         this.borderTimer = 0
@@ -1665,7 +1667,7 @@ export default class Control {
     const dt = Math.max(0, Math.min((now - this.lastTime) / 1000, 0.25))
     const steps = Math.max(1, Math.ceil(dt / MAX_STEP))
     this.lastTime = now
-    if (!this.active || this.paused) return
+    if (!this.active || this.paused || this.watching) return
     // wait until the chunks around the player are loaded
     if (!this.terrain.isReady(this.body.x, this.body.z)) return
     if (this.spawnWait) {
