@@ -1,6 +1,6 @@
 /**
  * The writing on signs (decoration, 2026-12): every sign near the camera in ONE mesh and one canvas
- * atlas (CAP slots of 128 x 64 px), so all the signs in view cost a single draw call. The text is lit
+ * atlas (CAP = 32 slots of 128 x 64 px: 512 x 512), so all the signs in view cost a single draw call. The text is lit
  * like the land (the terrain's daylight uniforms; open sky or under cover, and lamps nearby).
  *
  * The nearest signs are picked again once a second (or when one changes); the canvas and the geometry
@@ -13,13 +13,14 @@ import { LIGHT_EMIT } from '../../../server/src/sim/blocks.ts'
 import { DIRS, KIND_CODE, SHAPE_FACING, SHAPE_KIND } from '../../../server/src/sim/shapes.ts'
 import { quality } from '../bloxity/quality'
 
-const COLS = 8
+// (512 x 512: within every preset's texture budget, LOW's included)
+const COLS = 4
 const ROWS = 8
 const CAP = COLS * ROWS
 const CELL_W = 128
 const CELL_H = 64
 const RANGE = { LOW: 16, MEDIUM: 28, HIGH: 36 }
-const SHOWN = { LOW: 16, MEDIUM: 40, HIGH: CAP }
+const SHOWN = { LOW: 16, MEDIUM: CAP, HIGH: CAP }
 
 const vertex = /* glsl */ `
 attribute vec2 aLight;

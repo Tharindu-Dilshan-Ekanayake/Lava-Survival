@@ -9,3 +9,7 @@ build
 
 # local world saves (file store)
 server/data/
+
+# reference videos (local only, not shipped)
+references/videos/*
+!references/videos/README.md

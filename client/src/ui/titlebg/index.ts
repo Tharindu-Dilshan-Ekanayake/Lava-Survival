@@ -2,8 +2,10 @@
  * The title screen's background. First (at once, no download): an original pixel-art hill town at golden
  * hour, painted in code at 480 x 270 and scaled up pixelated by CSS (`--title-bg`, see .start in
  * style.css). Then, once it has downloaded, the title picture fades in over it: a still of the game's
- * own world (a row of villas with pools on a hilltop at sunrise, taken in game; `title-1920.webp` is
- * the full 1600 x 900 shot, phones and LOW get `title-1280.webp`). No moving world behind the
+ * own world (a Lava Survival arena mid-round on its late morning: a meadow and a desert ridge left as an
+ * island in the risen lava, a mountain behind, a classic blue sky; rendered in game from a camera over
+ * the arena, its walls hidden; `title-1920.webp` is the full 1600 x 900 shot, phones and LOW get
+ * `title-1280.webp`, the same frame scaled down). No moving world behind the
  * menu: nothing is generated or drawn in 3D on the title screen.
  *
  * Back to front: a warm dithered sky with a low sun and blocky clouds, hazy mountains, then a big town

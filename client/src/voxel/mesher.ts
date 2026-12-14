@@ -148,14 +148,16 @@ for (let f = 0; f < 6; f++) {
 // ------------------------------------------------------------ tints
 
 const hex = (h: number) => [(h >> 16) & 255, (h >> 8) & 255, h & 255]
-const GRASS_DRY = hex(0x98be4c)
-const GRASS_MID = hex(0x7cc84e)
-const GRASS_LUSH = hex(0x5cc848)
-const GRASS_COLD = hex(0x74b896)
-const FOLIAGE_DRY = hex(0x84b034)
-const FOLIAGE_MID = hex(0x5cb02a)
-const FOLIAGE_LUSH = hex(0x3eaa2c)
-const FOLIAGE_COLD = hex(0x4e9c78)
+// the classic blocky-sandbox greens: soft and a little olive, never neon (the middle ones are the tints
+// held, dropped and broken grass and leaves take: TINT_RGB in hand, droppedBlocks and particles)
+const GRASS_DRY = hex(0xa9b75a)
+const GRASS_MID = hex(0x91bd59)
+const GRASS_LUSH = hex(0x79c05a)
+const GRASS_COLD = hex(0x86b783)
+const FOLIAGE_DRY = hex(0x97a933)
+const FOLIAGE_MID = hex(0x77ab2f)
+const FOLIAGE_LUSH = hex(0x59ae30)
+const FOLIAGE_COLD = hex(0x60a17b)
 const BIRCH = hex(0x80a755)
 const SPRUCE = hex(0x619961)
 const WATER = hex(0x3f76e4)

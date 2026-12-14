@@ -13,7 +13,7 @@
  * patches, new tree types, flowers and plants; amounts in content/data).
  */
 import { perlin } from './noise.ts'
-import { B, BLOCK_LIMIT, SOLID } from './blocks.ts'
+import { B, BLOCK_LIMIT, LOGS, SOLID } from './blocks.ts'
 import { CHUNK, HEIGHT, LAVA_LEVEL, SEA_LEVEL } from './constants.ts'
 import { FLOWERS, NATURE, ORES as ORE_DATA, WOODS } from './content/index.ts'
 import { hash32, hash3, rng } from './random.ts'
@@ -67,6 +67,13 @@ export const GEN_LATEST = 4
 export const GEN_VOID = 100
 /** y of an island's own block in a void world (players stand on it at VOID_ISLE_Y + 1) */
 export const VOID_ISLE_Y = 63
+/**
+ * Lava Survival's worlds (sim/lava.ts): the rounds' region is a sea of lava with small islands in it
+ * (lavaIsland). Kept as a generation "version" like GEN_VOID, so it travels with the seed everywhere;
+ * every check of a version (>= 2, 3, 4) holds for it, so the land itself is the latest. Outside the
+ * region it is the ordinary world (the lobby floats over that).
+ */
+export const GEN_LAVA = 200
 
 // ------------------------------------------------------------ seed context
 
@@ -385,6 +392,9 @@ export const generateChunk = (seed: number, cx: number, cz: number, out: Uint16A
   if (isCinderChunk(cx)) return generateCinder(seed, cx, cz, out)
   // content phase 12: the far z band is the Drift (every generation version: never reachable on foot before)
   if (isDriftChunk(cz)) return generateDrift(seed, cx, cz, out)
+  // Lava Survival: the lava sea (nothing but its floor) and its island (the land, shaped at the end)
+  const isle = opts.version === GEN_LAVA && inLavaSea(cx * CHUNK + 8, cz * CHUNK + 8) ? lavaIsland(seed, lavaStripOf(cx * CHUNK + 8)) : null
+  if (isle && !touchesIsland(isle, cx, cz)) return lavaSeaChunk(out)
   const c = ctx(seed)
   const ores = opts.ores !== false
   const caves = opts.caves !== false
@@ -605,23 +615,25 @@ export const generateChunk = (seed: number, cx: number, cz: number, out: Uint16A
   // 4e. (version 2) the finer biomes' ground: canyon bands, glacier ice, marsh mud and ponds, grove moss
   if (v2) refineSurface(out, seed, c, ox, oz)
 
-  // 5. trees and cacti from this chunk and its 8 neighbours
+  // 5. trees and cacti from this chunk and its 8 neighbours (Lava Survival: only those well inside the
+  //    island, on ground its shore keeps: lavaTreeKept)
   if (trees) {
     for (let dz = -1; dz <= 1; dz++)
       for (let dx = -1; dx <= 1; dx++) {
         const list = chunkTrees(seed, cx + dx, cz + dz)
-        for (const t of v2 ? keptTrees(seed, cx + dx, cz + dz, 0, list, v3) : list) placeTree(out, cx, cz, t, c.si)
+        for (const t of v2 ? keptTrees(seed, cx + dx, cz + dz, 0, list, v3) : list) if (!isle || lavaTreeKept(seed, isle, t)) placeTree(out, cx, cz, t, c.si)
       }
     // the new wood types, after all older trees
     for (let dz = -1; dz <= 1; dz++)
       for (let dx = -1; dx <= 1; dx++) {
         const list = chunkExtraTrees(seed, cx + dx, cz + dz)
-        for (const t of v2 ? keptTrees(seed, cx + dx, cz + dz, 1, list, v3) : list) placeTree(out, cx, cz, t, c.si)
+        for (const t of v2 ? keptTrees(seed, cx + dx, cz + dz, 1, list, v3) : list) if (!isle || lavaTreeKept(seed, isle, t)) placeTree(out, cx, cz, t, c.si)
       }
     // (version 2) the finer biomes' own trees: maples, redwoods, willows, jacarandas
     if (v2)
       for (let dz = -1; dz <= 1; dz++)
-        for (let dx = -1; dx <= 1; dx++) for (const t of keptTrees(seed, cx + dx, cz + dz, 2, chunkBiomeTrees(seed, cx + dx, cz + dz), v3)) placeTree(out, cx, cz, t, c.si)
+        for (let dx = -1; dx <= 1; dx++)
+          for (const t of keptTrees(seed, cx + dx, cz + dz, 2, chunkBiomeTrees(seed, cx + dx, cz + dz), v3)) if (!isle || lavaTreeKept(seed, isle, t)) placeTree(out, cx, cz, t, c.si)
   }
 
   // 6. short grass on open grass (breaking it can give wheat seeds); its own random
@@ -641,12 +653,178 @@ export const generateChunk = (seed: number, cx: number, cz: number, out: Uint16A
     // (version 2) the finer biomes' plants, then the structures over everything
     if (v2) placeBiomePlants(out, c, cx, cz)
   }
+  // (a Lava Survival island has none of the buildings: its riches are the round's own, rooms/lavaOres.ts)
+  if (isle) {
+    shapeIsland(out, seed, isle, ox, oz)
+    return out
+  }
   if (v2) placeStructures(out, seed, cx, cz, v3)
   // (version 3) villages over everything
   if (v3) placeVillage(out, seed, cx, cz)
   // (version 4) archaeology: dig sites, and disturbed sand round desert shrines and wells
   if (v4) placeDigs(out, seed, cx, cz)
   return out
+}
+
+// ------------------------------------------------------------ Lava Survival: islands in a sea of lava
+
+/*
+ * The user, 2026-12-14: a map with a sea of lava all round it, 96 x 96 for every round (room for a full
+ * room of 15 to loot, fight and run; first it was sized by the round's players, 32 x 32 to 64 x 64, and
+ * the small ones were too small). Each round is played on an island in its own strip of the lava sea
+ * (strip n % LAVA_STRIPS for round n, LAVA_GAP apart, east of LAVA_ORIGIN), where the strip's land is
+ * nearly all dry and not too steep. An island is the land as it was, inside a rounded square whose coast
+ * wanders in by up to 4 blocks, sloping down to the lava over its last blocks (2 a block), with a rim of
+ * scorched basalt and its ponds near the shore filled in with sand (water never pours into the sea). The
+ * sea is its floor only, out of sight under the lava (sim/lava.ts draws the lava as a level, not blocks):
+ * walking off the island is falling into it. All of it from the seed: the same on the server and in the
+ * browser, nothing to send.
+ */
+
+/** where the strips start, and how far apart they are (kept clear of the realms, x and z >= 393216) */
+export const LAVA_ORIGIN_X = 6144
+export const LAVA_ORIGIN_Z = -6144
+export const LAVA_GAP = 1024
+export const LAVA_STRIPS = 180
+/** an island's half side (96 x 96) */
+export const LAVA_HALF = 48
+/** a strip's spots for its island: 6 along x by 4 along z, this far apart */
+const SPOT_GAP = 160
+const SPOTS = 24
+/** the lava sea's floor (the lava starts at SEA_LEVEL - 1: a fall in is deep enough to burn down) */
+const SEA_FLOOR = SEA_LEVEL - 6
+/** the region of the lava sea: every strip's spots, and 256 blocks round them */
+const SEA_X0 = LAVA_ORIGIN_X - 256
+const SEA_X1 = LAVA_ORIGIN_X + (LAVA_STRIPS - 1) * LAVA_GAP + 5 * SPOT_GAP + 256
+const SEA_Z0 = LAVA_ORIGIN_Z - 256
+const SEA_Z1 = LAVA_ORIGIN_Z + 3 * SPOT_GAP + 256
+/** an island's corners are rounded by this share of its half side; its coast wanders in by up to 2 x ISLE_WANDER blocks */
+const ISLE_ROUND = 0.5
+const ISLE_WANDER = 2
+
+/** an island: its middle, its half side, the highest ground found on it (the lava's climb: sim/lava.ts arenaFor) */
+export type LavaIsland = { cx: number; cz: number; half: number; hi: number }
+
+/** (x, z) is in the lava sea's region (in a Lava Survival world) */
+export const inLavaSea = (x: number, z: number) => x >= SEA_X0 && x < SEA_X1 && z >= SEA_Z0 && z < SEA_Z1
+/** the strip (x) is in: its spots end 112 blocks short of the half-way line to the next one's */
+export const lavaStripOf = (x: number) => Math.max(0, Math.min(LAVA_STRIPS - 1, Math.floor((x - LAVA_ORIGIN_X + (LAVA_GAP - 5 * SPOT_GAP) / 2) / LAVA_GAP)))
+
+const WET_ISLE = new Set<number>([BIOME.ocean, BIOME.beach, BIOME.marsh])
+const isleCache = new Map<string, LavaIsland>()
+/**
+ * The island of strip `m`: the first of its 24 spots where the square is nearly all dry land, not too
+ * mountainous (else the best of them).
+ */
+export const lavaIsland = (seed: number, m: number): LavaIsland => {
+  const key = `${seed}|${m}`
+  const had = isleCache.get(key)
+  if (had) return had
+  const half = LAVA_HALF
+  let best: LavaIsland | null = null
+  let bestScore = -Infinity
+  for (let k = 0; k < SPOTS; k++) {
+    const cx = LAVA_ORIGIN_X + m * LAVA_GAP + (k % 6) * SPOT_GAP
+    const cz = LAVA_ORIGIN_Z + Math.floor(k / 6) * SPOT_GAP
+    let dry = 0
+    let total = 0
+    let hi = 0
+    for (let dx = -half; dx <= half; dx += 8)
+      for (let dz = -half; dz <= half; dz += 8) {
+        const h = terrainHeight(seed, cx + dx, cz + dz)
+        total++
+        if (h > SEA_LEVEL + 1 && !WET_ISLE.has(biomeAt(seed, cx + dx, cz + dz, GEN_LAVA))) dry++
+        hi = Math.max(hi, h)
+      }
+    const dryShare = dry / total
+    const rough = Math.max(0, hi - (SEA_LEVEL + 30))
+    const score = dryShare * 100 - rough * 3
+    if (score > bestScore) {
+      bestScore = score
+      best = { cx, cz, half, hi }
+    }
+    if (dryShare >= 0.9 && rough === 0) break
+  }
+  if (isleCache.size >= 32) isleCache.clear()
+  isleCache.set(key, best!)
+  return best!
+}
+
+/** the island's square (its coast is inside it) reaches into chunk (cx, cz) */
+const touchesIsland = (i: LavaIsland, cx: number, cz: number) =>
+  cx * CHUNK < i.cx + i.half + 1 && (cx + 1) * CHUNK > i.cx - i.half - 1 && cz * CHUNK < i.cz + i.half + 1 && (cz + 1) * CHUNK > i.cz - i.half - 1
+
+/** how far the column (x, z) is inside the island's coast, in blocks (under 0: out in the lava) */
+export const islandDepth = (seed: number, i: { cx: number; cz: number; half: number }, x: number, z: number) => {
+  const r = i.half * ISLE_ROUND
+  const qx = Math.abs(x + 0.5 - i.cx) - (i.half - r)
+  const qz = Math.abs(z + 0.5 - i.cz) - (i.half - r)
+  const outside = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - r
+  return -outside - ISLE_WANDER * (1 + perlin(x / 12, z / 12, ctx(seed).o[21]))
+}
+
+/** the highest the land may stand this far inside the coast: the shore slopes down to the lava */
+const shoreCap = (d: number) => SEA_LEVEL + 1 + Math.floor(d * 2)
+
+/** a tree stays on the island: well inside its coast (its crown too), its ground not cut by the shore */
+const lavaTreeKept = (seed: number, isle: LavaIsland, t: Tree) => {
+  const d = islandDepth(seed, isle, t.x, t.z)
+  return d >= 3.5 && t.ground <= shoreCap(d)
+}
+
+/** a column of the lava sea: bedrock, then basalt up to the floor */
+const seaColumn = (out: Uint16Array, lx: number, lz: number) => {
+  out[index(lx, 0, lz)] = B.bedrock
+  for (let y = 1; y <= SEA_FLOOR; y++) out[index(lx, y, lz)] = B.basalt
+  for (let y = SEA_FLOOR + 1; y < HEIGHT; y++) out[index(lx, y, lz)] = B.air
+}
+
+/** a chunk of open lava sea */
+const lavaSeaChunk = (out: Uint16Array) => {
+  out.fill(B.air)
+  for (let lz = 0; lz < CHUNK; lz++) for (let lx = 0; lx < CHUNK; lx++) seaColumn(out, lx, lz)
+  return out
+}
+
+/** what a shore's top may be scorched from, and what a cut column's new top may be */
+const SOIL_TOPS = new Set<number>([B.grass_block, B.dirt, B.sand, B.red_sand, B.gravel, B.snowy_grass, B.snow_block, B.mud, B.moss_block, B.clay, B.stone, B.sandstone])
+
+/** the island's shape on a generated chunk: the sea round it, its shore cut down, ponds at the shore filled */
+const shapeIsland = (out: Uint16Array, seed: number, isle: LavaIsland, ox: number, oz: number) => {
+  const si = ctx(seed).si
+  for (let lz = 0; lz < CHUNK; lz++)
+    for (let lx = 0; lx < CHUNK; lx++) {
+      const x = ox + lx
+      const z = oz + lz
+      const d = islandDepth(seed, isle, x, z)
+      if (d < 0) {
+        seaColumn(out, lx, lz)
+        continue
+      }
+      const h = heights[lz * CHUNK + lx]
+      const cap = shoreCap(d)
+      let top = h
+      if (h > cap) {
+        // the slope: the ground (and what grows or lies on it: ice too) down to the cap, its top block kept
+        // on top; the crowns of the trees kept nearby stay
+        const was = out[index(lx, h, lz)]
+        for (let y = cap + 1; y < HEIGHT; y++) {
+          const i = index(lx, y, lz)
+          if (!LEAVES_ID[out[i]] && !LOGS[out[i]]) out[i] = B.air
+        }
+        if (SOLID[out[index(lx, cap, lz)]]) out[index(lx, cap, lz)] = SOIL_TOPS.has(was) ? was : B.dirt
+        top = cap
+      } else if (h < SEA_LEVEL && d < 5) {
+        // a pond by the shore: sand up to the sea's level (no water to pour out when the shore is dug)
+        for (let y = h + 1; y <= SEA_LEVEL; y++) out[index(lx, y, lz)] = B.sand
+        top = SEA_LEVEL
+      }
+      // the shore's rim scorched: basalt all along the edge, here and there a block further in
+      if (d < 1 || (d < 2 && (hash3(si, x, z, 77) & 1) === 0)) {
+        const i = index(lx, top, lz)
+        if (SOIL_TOPS.has(out[i])) out[i] = B.basalt
+      }
+    }
 }
 
 // ------------------------------------------------------------ generation version 2: finer biomes, structures
@@ -918,6 +1096,8 @@ const placeStructures = (out: Uint16Array, seed: number, cx: number, cz: number,
 /** the loot table of a generated chest at (x, y, z) (null: not a structure's chest) */
 export const structureLootAt = (seed: number, gen: number, x: number, y: number, z: number): string | null => {
   if (gen === GEN_VOID) return null
+  // (the lava sea's islands have no buildings: a chest put where one would have stood is just a chest)
+  if (gen === GEN_LAVA && inLavaSea(x, z)) return null
   if (isCinder(x)) return cinderLootAt(seed, x, y, z)
   if (isDrift(z)) return driftLootAt(seed, x, y, z)
   if (gen < 2) return null

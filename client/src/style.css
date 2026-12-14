@@ -4259,124 +4259,7 @@ body.mobile .ob-ph-go, body.mobile .ob-row .ob-btn { padding: 7px 10px; }
 /* a landscape phone: the panel's buttons in one row of three (more room above the joystick) */
 body.mobile:not(.portrait) .ob-buttons { grid-template-columns: repeat(3, 1fr); gap: 4px; }
 body.mobile:not(.portrait) .ob-buttons .ob-btn { font-size: 0.68rem; white-space: nowrap; }
-/* ---- the world-entering screen (ui/enterScreen.ts): the boot screen's evening sky over the land being made */
-.enter-screen {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  color: #f2f2f2;
-  font-family: 'Pixelify Sans', Avenir, Helvetica, Arial, sans-serif;
-  user-select: none;
-  -webkit-user-select: none;
-  overflow: hidden;
-  background: radial-gradient(ellipse at 50% 120%, #f0a15a 0%, #b45a6e 22%, #3b3a78 48%, #141c3a 75%, #0b1022 100%);
-  transition: opacity 0.35s ease;
-}
-.enter-screen.gone { opacity: 0; pointer-events: none; }
-.enter-screen .es-stars {
-  position: absolute;
-  inset: 0;
-  background-image:
-    radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent), radial-gradient(1px 1px at 72% 12%, #fff 50%, transparent),
-    radial-gradient(2px 2px at 34% 30%, #fff8 50%, transparent), radial-gradient(1px 1px at 86% 34%, #fff 50%, transparent),
-    radial-gradient(1px 1px at 52% 8%, #fffc 50%, transparent), radial-gradient(2px 2px at 22% 44%, #fff6 50%, transparent),
-    radial-gradient(1px 1px at 64% 40%, #fff 50%, transparent), radial-gradient(1px 1px at 92% 20%, #fffa 50%, transparent),
-    radial-gradient(1px 1px at 6% 36%, #fffb 50%, transparent), radial-gradient(2px 2px at 44% 16%, #fff7 50%, transparent);
-  animation: es-twinkle 4s ease-in-out infinite alternate;
-}
-.enter-screen .es-hills {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 22vh;
-  background: linear-gradient(#0000, #0000 30%, #1b2a1e 30%), repeating-linear-gradient(90deg, #22361f 0 48px, #1d301b 48px 96px);
-  clip-path: polygon(0 60%, 8% 60%, 8% 45%, 18% 45%, 18% 55%, 30% 55%, 30% 35%, 40% 35%, 40% 50%, 55% 50%, 55% 40%, 66% 40%, 66% 58%, 78% 58%, 78% 42%, 90% 42%, 90% 52%, 100% 52%, 100% 100%, 0 100%);
-  opacity: 0.9;
-}
-.enter-screen .es-scene { perspective: 600px; height: 110px; display: flex; align-items: center; z-index: 1; }
-.enter-screen .es-cube { width: 64px; height: 64px; position: relative; transform-style: preserve-3d; animation: es-spin 6s linear infinite; }
-.enter-screen .es-cube i { position: absolute; inset: 0; image-rendering: pixelated; box-shadow: inset 0 0 0 2px #0002; }
-.enter-screen .es-cube .t {
-  transform: rotateX(90deg) translateZ(32px);
-  background: conic-gradient(from 90deg at 25% 25%, #6fbf3f 25%, #5aa833 0 50%, #7ccc48 0 75%, #63b23a 0) 0 0 / 16px 16px;
-}
-.enter-screen .es-cube .s {
-  background: linear-gradient(#5fae38 0 12px, #4a8a2c 12px 18px, #0000 18px),
-    conic-gradient(from 90deg at 25% 25%, #8a5a36 25%, #7a4e2e 0 50%, #95633c 0 75%, #6e4528 0) 0 0 / 16px 16px;
-}
-.enter-screen .es-cube .f { transform: translateZ(32px); }
-.enter-screen .es-cube .b { transform: rotateY(180deg) translateZ(32px); }
-.enter-screen .es-cube .l { transform: rotateY(-90deg) translateZ(32px); filter: brightness(0.8); }
-.enter-screen .es-cube .r { transform: rotateY(90deg) translateZ(32px); filter: brightness(0.9); }
-.enter-screen .es-title {
-  z-index: 1;
-  max-width: 88vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: clamp(24px, 5vw, 42px);
-  letter-spacing: 2px;
-  color: #ececec;
-  text-shadow: 3px 3px 0 #3c3c3c, 5px 5px 0 #1e1e1e, 0 0 22px #8ab4ff55;
-}
-.enter-screen .es-bar {
-  z-index: 1;
-  width: min(400px, 80vw);
-  height: 14px;
-  background: #1a1a1a;
-  border: 2px solid #000;
-  box-shadow: 0 0 0 2px #6b6b6b;
-  position: relative;
-  overflow: hidden;
-}
-.enter-screen .es-bar > div { height: 100%; width: 0; background: linear-gradient(#8be06b, #4fa83a 60%, #3d8a2c); transition: width 0.25s ease; }
-.enter-screen .es-bar::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, #0000, #fff3, #0000);
-  animation: es-shine 1.4s linear infinite;
-}
-.enter-screen .es-info {
-  z-index: 1;
-  width: min(404px, 81vw);
-  margin-top: -8px;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 15px;
-  color: #d8d8e8;
-  text-shadow: 1px 1px 0 #000;
-}
-.enter-screen .es-tip {
-  position: absolute;
-  bottom: calc(4vh + env(safe-area-inset-bottom, 0px));
-  z-index: 1;
-  padding: 0 16px;
-  text-align: center;
-  font-size: 13px;
-  color: #cfd6c8;
-  text-shadow: 1px 1px 0 #000;
-}
-@keyframes es-spin { from { transform: rotateX(-24deg) rotateY(0deg); } to { transform: rotateX(-24deg) rotateY(360deg); } }
-@keyframes es-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-@keyframes es-twinkle { from { opacity: 0.55; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
-  .enter-screen .es-cube, .enter-screen .es-bar::after, .enter-screen .es-stars { animation: none; }
-}
-/* a phone held sideways: little room up and down */
-@media (max-height: 430px) {
-  .enter-screen { gap: 10px; }
-  .enter-screen .es-scene { height: 70px; transform: scale(0.7); }
-  .enter-screen .es-info { margin-top: -4px; font-size: 13px; }
-  .enter-screen .es-tip { bottom: calc(2.5vh + env(safe-area-inset-bottom, 0px)); font-size: 12px; }
-}
+/* (the world-entering screen is the loading screen now: index.html .load, ui/enterScreen.ts) */
 
 /* the platform's logo and tools (Boxity, top left of the game, about 52 px tall) cover the left of a portrait
    phone's top buttons: that whole top right group (buttons, minimap, One Block panel, toasts) sits 46 px lower */
@@ -4406,3 +4289,260 @@ body.mobile.portrait .toast { top: max(28%, calc(206px + var(--safe-t, 0px) + 46
 body.mobile:not(.portrait) .hud-notes { max-width: 34vw; top: 58px; }
 body.mobile:not(.portrait) .goal-hud em { display: none; }
 body.mobile:not(.portrait):has(> .fps:not(.hidden)) .hud-notes { top: 94px; }
+
+/* ================================================================ Lava Survival (src/lava) */
+/* no title screen: the game joins a lobby by itself (UI.autoJoin), the loading screen (index.html .load)
+   saying how it goes; the menu is the pause menu only. The other modes stay in the code, out of sight */
+.menu.start.lava-title,
+.menu.lava-title .mode-pick,
+.menu.lava-title .mode-back { display: none !important; }
+/*
+ * Lava Survival wears the classic blocky-sandbox colours: stone grey, white words with a dark grey drop
+ * shadow (the colour at a quarter of its brightness, one pixel down and right), yellow for what to read
+ * first, gold and red for numbers, dark glass behind words over the world. No glows, no gradients.
+ */
+@keyframes join-pulse { 50% { opacity: 0.72; } }
+/* "Click to play": over the world the game joined by itself, until it is clicked (never in the click's way) */
+.click-play {
+  position: fixed;
+  left: 50%;
+  top: 56%;
+  z-index: 5;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 1.1rem;
+  text-shadow: 2px 2px 0 #3f3f3f;
+  pointer-events: none;
+  animation: join-pulse 1.6s ease-in-out infinite;
+}
+/* (the inventory opened with E before the first click: the hint gives way; the screen comes first in the
+   page, so a sibling rule does it, no :has) */
+.inv-screen:not(.hidden) ~ .click-play { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .click-play { animation: none; }
+}
+/* the logo: carved stone (a light grey face, a dark edge, its depth in darker greys below) */
+.logo.lava { color: #3d3d3d; text-shadow: 0 3px 0 #333, 0 6px 0 #292929, 0 9px 0 #1e1e1e, 0 12px 0 #131313, 0 18px 24px rgba(0, 0, 0, 0.5); }
+.logo.lava::after { color: #bdbdbd; text-shadow: 0 -2px 0 #e4e4e4, 0 2px 0 #858585, -2px 0 0 #1c1c1c, 2px 0 0 #1c1c1c, 0 -4px 0 #1c1c1c; }
+/* the line under it: yellow words, no box */
+.tagline.lava { padding: 0; background: none; border: 0; box-shadow: none; color: #ffff55; font-size: clamp(15px, 1.9vw, 22px); text-shadow: 2px 2px 0 #3f3f15; }
+/* buttons: lighter stone, a white frame and pale yellow words under the pointer (in place of the green) */
+.load .button:hover,
+body.lava-mode .button:hover {
+  background: linear-gradient(#a3a3a3, #858585);
+  border-color: #d6d6d6 #555 #555 #d6d6d6;
+  box-shadow: 0 0 0 2px #fff, 0 4px 0 2px rgba(0, 0, 0, 0.35);
+  color: #ffffa0;
+}
+
+/* in a match: the minimap and the goal line give their corner to the sidebar */
+body.lava-mode .minimap,
+body.lava-mode .goal-hud { display: none !important; }
+.lava-ui.hidden { display: none; }
+.lava-ui { pointer-events: none; user-select: none; }
+.lava-side {
+  position: fixed;
+  z-index: 2;
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  min-width: 190px;
+  max-width: 42vw;
+  padding: 0 0 6px;
+  color: #fff;
+  font-size: 15px;
+  line-height: 1.35;
+  /* (the user, 2026-12-14: in the game's classic blocky look) a slab of dark stone: a black edge, lit along
+     the top and left, shaded along the bottom and right, with a crust of pixel lava along its top */
+  background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 45%), rgba(26, 21, 18, 0.76);
+  border: 2px solid #000;
+  box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.16), inset -2px -2px 0 rgba(0, 0, 0, 0.5), 0 4px 0 rgba(0, 0, 0, 0.3);
+  text-shadow: 2px 2px 0 #3f3f3f;
+}
+.lava-side::before {
+  content: '';
+  display: block;
+  height: 6px;
+  margin-bottom: 4px;
+  background:
+    linear-gradient(transparent 4px, rgba(0, 0, 0, 0.5) 4px),
+    repeating-linear-gradient(90deg, #ffcf3a 0 4px, #ff8a1a 4px 10px, #d9400e 10px 14px, #ff8a1a 14px 18px, #ffb22a 18px 24px);
+}
+/* a row: its picture, a tag, the words, the value on the right */
+.ls-row { display: flex; align-items: center; gap: 7px; padding: 1px 10px; white-space: nowrap; }
+.ls-row[hidden] { display: none; }
+.ls-ico { flex: none; width: 16px; height: 16px; background: center / 100% 100% no-repeat; image-rendering: pixelated; }
+.ls-k { flex: 1; min-width: 0; color: #d0d0d0; overflow: hidden; text-overflow: ellipsis; }
+.ls-v { margin-left: 8px; font-weight: normal; color: #fff; font-variant-numeric: tabular-nums; }
+.ls-lava .ls-v { color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
+.ls-soon .ls-v,
+.ls-wait .ls-k { color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; }
+/* the round's next event and the zone's: on a band of red */
+.ls-next { margin-top: 4px; padding-block: 2px; background: rgba(150, 22, 10, 0.4); box-shadow: inset 0 1px 0 rgba(255, 85, 85, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.4); }
+.ls-next + .ls-next { margin-top: 0; }
+.ls-next .ls-k,
+.ls-next .ls-v { color: #ff5555; text-shadow: 2px 2px 0 #3f1515; }
+.ls-out .ls-k { animation: ls-out 0.8s steps(2, jump-none) infinite; }
+@keyframes ls-out { 0% { color: #ff5555; } 100% { color: #ffff55; } }
+/* LOOT: a gold tag */
+.ls-chip { flex: none; padding: 1px 4px 0; font-size: 0.7em; font-style: normal; letter-spacing: 0.08em; text-transform: uppercase; color: #2a1800; text-shadow: none; background: #ffaa00; border: 1px solid #000; box-shadow: inset 1px 1px 0 #ffd88a, inset -1px -1px 0 #b0650a; }
+.ls-chip[hidden] { display: none; }
+
+/* the lobby's countdown to the round (the user, 2026-12-14: big, for everyone to see): a dark plate at the
+   top middle, the round over its seconds in big digits that pop each second (red and bigger in the last five) */
+.lava-count {
+  position: fixed;
+  z-index: 2;
+  left: 50%;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  transform: translateX(-50%);
+  --pop: 1.18;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 26px 8px;
+  text-align: center;
+  white-space: nowrap;
+  /* dark rock warmed by the lava under it */
+  background: linear-gradient(rgba(34, 10, 4, 0.82), rgba(60, 16, 4, 0.66));
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 2px rgba(255, 170, 0, 0.6), 0 0 22px rgba(255, 90, 0, 0.3);
+}
+.lava-count.hidden { display: none; }
+.lc-title { font-size: clamp(12px, 1.5vw, 16px); letter-spacing: 0.14em; color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
+.lc-num {
+  min-width: 1.4em;
+  font-size: clamp(46px, 7vw, 80px);
+  line-height: 1.05;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0.06em 0.06em 0 #3f3f3f, 0 0 18px rgba(255, 140, 0, 0.6);
+}
+.lc-sub { font-size: clamp(11px, 1.3vw, 14px); color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; }
+.lava-count.hurry { --pop: 1.5; box-shadow: inset 0 0 0 2px rgba(255, 85, 85, 0.8), 0 0 28px rgba(255, 40, 0, 0.5); }
+.lava-count.hurry .lc-num { color: #ff5555; text-shadow: 0.06em 0.06em 0 #3f1515, 0 0 22px rgba(255, 60, 0, 0.85); }
+.lava-count.tick-a .lc-num { animation: lava-count-a 0.55s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.lava-count.tick-b .lc-num { animation: lava-count-b 0.55s cubic-bezier(0.2, 0.8, 0.3, 1); }
+@keyframes lava-count-a { 0% { transform: scale(var(--pop)); } 100% { transform: none; } }
+@keyframes lava-count-b { 0% { transform: scale(var(--pop)); } 100% { transform: none; } }
+/* a phone held upright: under the corner buttons and the sidebar, over the player's head */
+body.mobile.portrait .lava-count { top: 30%; }
+/* short screens (a phone on its side): one row, small enough to stay over the banners */
+@media (max-height: 520px) {
+  .lava-count { flex-direction: row; gap: 10px; padding: 2px 16px 3px; top: calc(6px + env(safe-area-inset-top, 0px)); }
+  .lc-num { font-size: 34px; min-width: 1.2em; }
+  .lc-sub { display: none; }
+}
+/* POINTS: a darker band across the board, the title between two dashed gold lines */
+.ls-title { display: flex; align-items: center; gap: 7px; margin: 6px 0 3px; padding: 2px 10px 1px; background: rgba(0, 0, 0, 0.38); color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; font-size: 13px; letter-spacing: 0.12em; }
+.ls-title::before,
+.ls-title::after { content: ''; flex: 1; height: 2px; background: repeating-linear-gradient(90deg, #ffaa00 0 4px, transparent 4px 6px); }
+.ls-board { margin: 0; padding: 0 6px; list-style: none; font-size: 13px; }
+.ls-board li { display: flex; align-items: center; gap: 6px; padding: 1px 4px; }
+.ls-board li span { flex: 1; min-width: 0; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-board li b { margin-left: 8px; font-weight: normal; color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; font-variant-numeric: tabular-nums; }
+/* the place: a little block, gold, silver and bronze for the top three */
+.ls-rank { flex: none; width: 15px; height: 15px; line-height: 15px; font-size: 10px; font-style: normal; text-align: center; color: #fff; text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6); background: #6b6b6b; border: 1px solid #000; box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.35), inset -1px -1px 0 rgba(0, 0, 0, 0.35); }
+.ls-rank.r1 { background: #e0a91a; }
+.ls-rank.r2 { background: #a3afb8; }
+.ls-rank.r3 { background: #b3652e; }
+/* your own row lit, with a gold edge; those out greyed and struck through */
+.ls-board li.me { background: rgba(255, 255, 255, 0.12); box-shadow: inset 2px 0 0 #ffff55; }
+.ls-board li.out { opacity: 0.7; }
+.ls-board li.out span { color: #9a9a9a; text-shadow: 2px 2px 0 #2a2a2a; text-decoration: line-through; }
+.ls-board li.out b { color: #9a9a9a; text-shadow: 2px 2px 0 #2a2a2a; }
+
+.lava-banner {
+  position: fixed;
+  z-index: 2;
+  left: 50%;
+  top: 22%;
+  transform: translate(-50%, 0) scale(0.9);
+  text-align: center;
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.35s, transform 0.35s;
+  white-space: nowrap;
+}
+.lava-banner.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.lb-title { font-size: clamp(26px, 4.6vw, 54px); letter-spacing: 0.05em; color: #fff; text-shadow: 0.08em 0.08em 0 #3f3f3f, 0 0 12px rgba(0, 0, 0, 0.3); }
+.lb-sub { margin-top: 6px; font-size: clamp(13px, 1.6vw, 18px); color: #ffff55; text-shadow: 2px 2px 0 #3f3f15, 0 0 8px rgba(0, 0, 0, 0.35); }
+
+.lava-toasts { position: fixed; z-index: 2; left: 50%; top: 58%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.lava-toast { color: #ffff55; font-size: 20px; text-shadow: 2px 2px 0 #3f3f15; animation: lava-toast 1.8s ease-out forwards; }
+@keyframes lava-toast { 0% { opacity: 0; transform: translateY(10px) scale(0.9); } 15% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-18px); } }
+
+.lava-result {
+  position: fixed;
+  z-index: 3;
+  left: 50%;
+  top: 26%;
+  transform: translateX(-50%);
+  padding: 18px 34px 20px;
+  text-align: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 2px #5a5a5a;
+  text-shadow: 2px 2px 0 #3f3f3f;
+}
+.lava-result.hidden { display: none; }
+.lr-title { font-size: clamp(24px, 4vw, 44px); color: #ffff55; text-shadow: 0.08em 0.08em 0 #3f3f15; }
+.lr-sub { margin-top: 4px; font-size: 18px; color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
+.lr-mine { margin-top: 12px; font-size: 15px; color: #fff; }
+.death .death-sub { margin: -18px 0 24px; font-size: 1.2rem; text-shadow: 2px 2px 0 #3f0000; }
+.death .death-sub.hidden { display: none; }
+
+body.mobile .lava-side { font-size: 12px; min-width: 140px; padding: 0 0 5px; top: calc(56px + env(safe-area-inset-top, 0px)); }
+body.mobile .ls-row { gap: 5px; padding-inline: 7px; }
+body.mobile .ls-ico { width: 12px; height: 12px; }
+body.mobile .ls-rank { width: 12px; height: 12px; line-height: 12px; font-size: 8px; }
+/* a phone held upright: the top right is the corner buttons' (three rows of them), so the sidebar is top
+   left, under the platform's logo, over the lobby's countdown (30% down) */
+body.mobile.portrait .lava-side { right: auto; left: calc(8px + env(safe-area-inset-left, 0px)); max-width: 46vw; }
+body.mobile .ls-board { font-size: 11px; }
+body.mobile .ls-title { padding-inline: 7px; }
+@media (max-height: 520px) { .lava-side { font-size: 12px; min-width: 140px; } .ls-ico { width: 12px; height: 12px; } .lava-banner { top: 14%; } }
+
+/* Quick Craft (ui/inventory, sim/quickcraft.ts): on top of the inventory screen, only in a match. Four
+   stone buttons (crafting table, pickaxe, axe, sword): the item, its name, its recipe as small pictures */
+.quick-craft { display: none; margin-bottom: 8px; }
+body.lava-mode .quick-craft { display: block; }
+.qc-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.qc-btn {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  row-gap: 2px;
+  align-items: center;
+  min-width: 0;
+  padding: 5px 6px;
+  font-family: inherit;
+  text-align: left;
+  color: #fff;
+  background: #727272;
+  border: 2px solid;
+  border-color: #a4a4a4 #545655 #545655 #a4a4a4;
+  box-shadow: 0 0 0 2px #000;
+  text-shadow: 2px 2px 0 #3f3f3f;
+  cursor: pointer;
+}
+.qc-btn .icon { grid-row: 1 / span 2; width: 32px; height: 32px; image-rendering: pixelated; }
+.qc-name { font-size: 12px; line-height: 1.1; overflow: hidden; }
+.qc-cost { display: flex; flex-wrap: wrap; gap: 2px 7px; font-size: 11px; }
+.qc-need { display: inline-flex; align-items: center; gap: 2px; }
+.qc-need img { width: 14px; height: 14px; image-rendering: pixelated; }
+.qc-btn.can:hover { background: #8c8c8c; border-color: #d6d6d6 #555 #555 #d6d6d6; box-shadow: 0 0 0 2px #fff; color: #ffffa0; }
+.qc-btn.can:active { transform: translateY(1px); }
+.qc-btn:not(.can) { opacity: 0.55; cursor: default; }
+.qc-btn.done { opacity: 0.75; }
+@media (max-height: 520px) {
+  .quick-craft { margin-bottom: 4px; }
+  .qc-btn { padding: 3px 4px; grid-template-columns: 24px 1fr; }
+  .qc-btn .icon, .inv-screen .qc-btn .icon { width: 24px; height: 24px; }
+  .qc-name { font-size: 10px; }
+  .qc-cost { font-size: 10px; }
+  .qc-need img { width: 11px; height: 11px; }
+}

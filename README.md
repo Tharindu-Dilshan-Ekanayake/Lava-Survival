@@ -1,6 +1,6 @@
 # MineBuild
 
-MineBuild is an original voxel survival game (Boxity game id: `minebuild`; repository: `minecraft-threejs`) built with Three.js + TypeScript, with multiplayer via [Colyseus](https://colyseus.io).
+MineBuild is an original voxel survival game (repository: `minecraft-threejs`; this copy ships as Lava Survival, Boxity game id `lava-survival`) built with Three.js + TypeScript, with multiplayer via [Colyseus](https://colyseus.io).
 
 ```
 client/   front end (Vite + Three.js + @colyseus/sdk)
@@ -26,6 +26,203 @@ other player. **Singleplayer** opens the world list and works offline.
 To play from another device on the same network, open `http://<your-PC-IP>:5173`
 (run the client with `npm --prefix client run dev -- --host`). Without a Boxity hosting
 id the client connects to `ws://<page host>:2567` (the local server above).
+
+## Lava Survival (the game)
+
+The game joins a Lava Survival match by itself as soon as it has loaded: there is no title page and no
+play button (the user, 2026-12-14). `UI.autoJoin` (`/api/quickplay?mode=lava`, a world of mode `lava`) runs
+at the first frame, always, even with `?roomId=` (it waits for that join and takes over only if it fails).
+The other modes stay in the code; the menu is hidden in Lava by `.lava-title` in `client/src/style.css` and
+is only the pause menu now.
+
+- **One loading screen, from the first byte into the lobby** (`#boot.load` in `client/index.html`, styled
+  inline so it paints before any script). Built of blocks like the game (the user, 2026-12-14): a wall
+  of stone, six pillars of cobblestone and planks the players built with a blocky player on the
+  tallest, and lava blocks that rise with the bar (`--lv`, a transform only) over the short pillars,
+  flowing (moved by exactly two blocks, so the loop has no seam), embers going up. The block pictures
+  are 16 x 16 pixels drawn by a few lines of script in the page (stone, cobblestone, planks, lava, the
+  lava's crest, the 12 x 28 player; a few hundred bytes each, no files to wait for), shown 3 times over
+  (2 on a small screen) with hard pixel edges; without a canvas plain colours stand in. Logo **LAVA
+  SURVIVAL** cut from the same blocks (LAVA from lava, SURVIVAL from cobblestone, standing out in darker
+  layers), the tag line, a sunken slot filling with lava blocks with a step and a percentage, and a tip
+  (11 Lava tips, `window.__tips`). `client/src/ui/enterScreen.ts` adopts that same element, so one
+  screen covers starting the engine (30-45%), finding a lobby (50%), joining (58%) and the land
+  loading (to 100%, "Ready!"), then fades into the lobby (measured: lobby at about 4.7 s on this PC).
+  A failed join turns the step red and tries again every 4 s; after leaving or an idle kick the screen
+  says why with a **Play again** button (no bar). Only transforms and opacity animate; reduced motion
+  stops the flow and the embers. The title photo (`ui/titlebg`) is no longer loaded.
+- On a computer the world waits for a first click ("Click to play": the browser gives the mouse to a
+  page only after a click).
+
+- **Rooms**: a match is one room of up to **15 players** (`LAVA_MAX_ONLINE` in `server/src/rooms/seats.ts`,
+  env `LAVA_MAX_ONLINE`; all seats open, no member seats), all on that room's one map: its lobby island
+  and its arenas. Joining fills the busiest match first; when every match is full a new one opens (its own map).
+- **Loop**: lobby -> round on a 96 x 96 island in a sea of lava, with empty hands -> results -> back to
+  the lobby; every round is somewhere new in the same seeded world (no land is reset or saved). The
+  round starts **20 s** after the lobby opens, alone too (the user, 2026-12-14; `LOBBY_SECONDS`).
+- **The lobby's countdown** (the user, 2026-12-14: big, for everyone to see): a dark plate at the top
+  middle, "ROUND n STARTS IN", the seconds in big digits that pop each second (red, bigger, and a rising
+  tick in the last five) and how many players are in (`showCount` in `client/src/lava/index.ts`,
+  `.lava-count` in `style.css`; the DOM changes once a second). On a phone held upright it sits under
+  the corner buttons and the sidebar (30% down), on a short screen it is one small row.
+- **The map: an island in a sea of lava** (the user, 2026-12-14; `GEN_LAVA`, `lavaIsland`,
+  `shapeIsland` in `server/src/sim/worldgen.ts`). Lava Survival worlds are generation "version" 200
+  (like One Block's void: it travels with the seed, so the server and every browser make the same land;
+  every `>= 2/3/4` check holds, so the land is the latest). The rounds' region (x 6,144 to about
+  190,000, z -6,400 to -5,400) is a lava sea: its chunks are only a basalt floor 6 blocks under sea
+  level, out of sight under the lava sheet, and cost almost nothing to make or draw. Each round's strip
+  has one island, **96 x 96** whoever plays (`LAVA_HALF`; the user, 2026-12-14: room for a full room of
+  15 to loot, fight and run; it was 32 x 32 to 64 x 64 by the players, and the small ones were too
+  small), at the first of 24 spots where its square is nearly all dry land and not steep. An island is the land as it was inside a rounded square whose coast
+  wanders in by up to 4 blocks, sloping down to the lava over its last blocks (2 a block), with a
+  scorched basalt rim and its ponds near the shore filled with sand; only trees well inside it stay, and
+  it has no buildings, villages or dig sites (its riches are the round's own). Walking off the edge is
+  falling into the lava (the browser burns the player; the server burns down anyone deep in it or off the
+  island). While everyone waits, the server makes the next island (36 chunks, 2 a step). What may be
+  built, the start spots, the red zone and the hot zone go with it; the lava climbs to just over its
+  highest ground.
+- **Lobby** (the user, 2026-12-14: beautiful, in a classic blocky look): a round grass island floating
+  under the clouds (y 96), the same all match, built once when the room opens
+  (`server/src/rooms/lavaLobby.ts`, about 17,000 block edits, all ordinary blocks; nothing above y 112,
+  the clouds). A village square: a stone-brick **plaza** round a **fountain** (a chiseled column with a
+  campfire on top), lamp posts and plank benches, paths out to a **well** (north), a **market stall**
+  with a striped awning (south), a **pond** with reeds (west) and the arch to the build zone (east), a
+  hedge ring with flowers, round oaks and birches, boulders, and an underside of dirt and ore-flecked
+  stone. Behind the pond, on a stone plinth on a terrace at the island's west edge, the game's name in
+  blocks: **LAVA** (5 x 7 letters, yellow to orange to red, a dark shadow a step lower) over
+  **SURVIVAL** (3 x 5 letters, the V 5 wide so it never reads as U). Everyone comes in on the plaza
+  (`lobbySpot`, clear of the fountain and benches) facing west, at the name; a fall rescue lands there
+  too. A stone arch ("BUILD ZONE", `ARCH_X` 19) opens onto a fenced plank bridge with lanterns to the
+  **build zone** (`ZONE_X0` 33 to `ZONE_X1` 55), a fenced square where everyone waiting gets a stack of 9
+  kinds of block (topped up, taken back on walking out), breaks blocks quickly and drops nothing. It is
+  cleared 4 s into each round. Falls in the lobby do not hurt; a fall off the island comes straight
+  back up (browser at once, server check each second). Measured at 1280 x 720 from 10 places: HIGH 14-90
+  draw calls, 53-168k triangles; LOW 6-21 draw calls, 4-63k triangles; 60 FPS throughout.
+- **Sidebar** (the user, 2026-12-14: in the same classic look; `client/src/lava/index.ts`,
+  `sideIcons.ts`): a slab of dark stone with a pixel-lava crust along its top; each row an 8 x 8 pixel
+  picture (flame, clock, heart, sword, star, target, flag, player, hourglass; drawn once into tiny
+  canvases, nothing loaded), the words and the value on the right; the next event and the zone on red
+  bands (LOOT as a gold tag; flashing while outside the zone); POINTS between dashed gold lines, places
+  on gold, silver and bronze blocks, your own row lit. Rows are made once and each part is set only
+  when it changes (5 times a second at most).
+- **Riches** (the user, 2026-12-14: everything quick to find and easy to mine):
+  the island's own stone is mostly under where the lava starts (and its gold and diamonds far deeper),
+  so as each round starts the server puts the island's riches in (`server/src/rooms/lavaOres.ts`,
+  dropped with the island after the round): **ore rocks** on open ground, seen from anywhere on it
+  (coal, iron, gold or diamond, the rock's own ore on top), **shallow veins** 1-4 blocks under the
+  surface (diamonds 2-5; a spot too low is tried again elsewhere), trees and loot chests, all over the
+  lava's height at 1:00 (the middle of the loot time: an island is low land by the sea), as thick on
+  the ground as on the old 64 x 64 island. Measured over 15 islands (5 seeds x 3 rounds; none of it off
+  an island):
+
+  | island | ore rocks | veins (ore blocks) | logs | loot chests | block edits |
+  |---|---|---|---|---|---|
+  | 96 x 96 | 51 | 384 (1,604) | 385 | 15 | 4,340 |
+
+  Mined ore drops its metal (iron / gold ingots; `GameSession.smeltOres`), so gear can be crafted before
+  PvP. The riches go in at once as the round starts (one go of under 200 ms, hidden by everyone's move
+  to the island; nobody is there yet).
+  - **Trees**: every tool needs sticks and planks, and some islands are short of wood (deserts,
+    glaciers). An island with fewer than 270 logs gets trees planted until it has them (its biome's
+    kind: palms on sand, spruces on snow, oaks, birches, maples, willows elsewhere; at most 72, on soil
+    over the lava at 1:00, apart, leaves only into air).
+  - **Loot chests**: 15 (one for each player of a full room) on open flat ground, 16 blocks apart, facing the middle.
+    What they hold is rolled when the arena is made (`chests/lava_arena` in `content/data/loot.ts`):
+    about 5 stacks each, food in 94% of them (bread, meat, apples), sticks or planks in 75%, a sword or
+    bow in 43%, an iron armour piece in 32%, now and then a shield, gilded apple, diamond or potion.
+    Chests are not saved in Lava Survival (no land is) and their contents go with the arena.
+- **Lava**: not blocks but a level (`lavaLevelAt`), drawn as one shader sheet (2 triangles, 352 x 352
+  blocks, moved with the player so it always reaches past the farthest view: the lava sea runs to the
+  horizon). It waits 25 s just under sea level, climbs to just over the highest ground by 8:30, then
+  the **final flood** rises a block every 1.6 s to the cap.
+  Feet under it burn (client `Control.lavaSheet`); the server burns down anyone left deep in it.
+- **Look**: the classic blocky-sandbox colours. The land: soft olive greens for grass and leaves
+  (`voxel/mesher.ts` tints), a periwinkle sky over a pale haze the land fades into (`sky/index.ts`; a
+  match is always late morning). The screens: a stone grey logo, a yellow line under it, white words with
+  a dark grey drop shadow on dark glass, gold and red numbers on the sidebar (a scoreboard), white
+  banners, grey stone buttons that go lighter with a white frame under the pointer (the Lava Survival
+  block at the end of `style.css`). No daily gift popup in a match (a round empties the inventory).
+- **Loot time and Quick Craft**: a round starts with a wooden sword, a wooden pickaxe (in hand) and 5
+  bread for everyone (hunger falls through a round, and health only comes back on a full stomach), and
+  until PvP at **2:00** (the user, 2026-12-14; `PVP_AT`; the sidebar: "Loot · PvP in") it is mining and looting.
+  The inventory's **Quick Craft** row makes a crafting table, or the best pickaxe, axe or sword the
+  inventory pays for (diamond, iron, stone, wooden), in one tap and without a table: logs turn into
+  planks and planks into sticks on the way. The costs are the usual recipes; a button that can't
+  shows what its next tier takes, greyed (`server/src/sim/quickcraft.ts`, shared; the inventory op
+  `quick`, only in Lava Survival rooms).
+- **Death drops**: whoever dies drops everything they carried where they fell (tools, armour, what they
+  mined and collected; half their experience as orbs), for anyone to pick up (`GameSession.playerDied`,
+  the same as Survival: the room's `dead` message does it before the match takes the player out).
+- **Timeline**: PvP at 2:00 and the red zone comes up, bounty 3:30 (the leader is marked with a beam, +3
+  for the kill), double points 5:00 (45 s), hot zone 6:00 (+1 every 3 s inside the gold square), final
+  zone by 8:20, final flood 8:30. Kill = 1 point, win = +5. Last player standing wins.
+- **The red zone** (the user, 2026-12-14; `ZONE_STAGES`, `zonesFor`, `zoneAt` in `server/src/sim/lava.ts`):
+  none while everyone loots and mines (the lava sea is the map's edge then). At 2:00 it stands round the
+  island's edge, then closes in stages, each into a smaller safe zone somewhere inside the last
+  (sometimes the middle, sometimes off to a side: from the seed and the round, the same on the server
+  and in every browser, and always on the island's land), with a pause between:
+
+  | stage | closes | safe zone (half side, of the island's 48) |
+  |---|---|---|
+  | 1 | 3:00-4:00 | 30 (61 x 61) |
+  | 2 | 4:30-5:30 | 19 (39 x 39) |
+  | 3 | 6:30-7:20 | 11 (23 x 23; the hot zone is inside this one) |
+  | final | 7:40-8:20 | 4 (9 x 9) |
+
+  Each closing has its banner ("RED ZONE CLOSING!", "FINAL ZONE!", a reed horn); the sidebar says when
+  the zone closes next or how long it is closing, and "OUTSIDE THE ZONE!" flashing while outside it.
+  Outside it hurts, 2 a second; the server burns down anyone 6 blocks past it for 2 s.
+  The **next safe zone** shows as a light fence round it at the player's own height (not a wall: two
+  one-pixel rails, knee and head high, in dashes crawling slowly along, a one-pixel post every 2 blocks
+  and the faintest white between; from a tower it stands at the tower's height; `nextFragment`, one draw
+  call, its mesh only 9 blocks tall round the player), until the final zone.
+- **The red zone's wall** is drawn as a wall of heat (the user, 2026-12-14; `borderFragment` in
+  `client/src/lava/index.ts`, one draw call), in chunky pixels (8 a block) like the blocks round it:
+  - pixel flames lick 1 to 4.5 blocks up off the lava all along its foot, so where the zone is shows
+    from across the island as a ring of fire;
+  - a warm glow from the ground (from the player's feet down), fading out 10 blocks over their feet:
+    faint far off (a glowing ring round the arena), stronger near the player (4 to 22 blocks), and
+    nothing up in the sky (the old one was a flat red striped sheet up to the cap, and from inside
+    the arena it tinted half the sky);
+  - heat rising through it: two-pixel streaks running up some columns, and gold sparks;
+  - while it closes in everything runs twice as fast and the glow pulses;
+  - its mesh reaches only from under the lava to 8 blocks over the player's feet (the glow is gone
+    above that), so no screen is covered for nothing.
+  - LOW keeps the glow and the flames only (one noise a pixel); the shader is compiled again only
+    when the preset crosses LOW.
+- **The hot zone and the bounty beam** (the user, 2026-12-14; `hotFragment`, `beamFragment` in
+  `client/src/lava/index.ts`, one draw call each, pixel art at 8 a block, fading out upwards with no
+  top edge):
+  - hot zone: a column of gold light over its square, a bright two-pixel post at each corner, gold
+    rings rising through it (one every 6 blocks), a shimmering haze (thinner while standing in it, so
+    the view round stays clear) and sparkles rising (not on LOW). 48 blocks tall (24 on LOW);
+  - bounty: a crimson beacon over the marked player, a white-hot core in a red glow with bright
+    pulses shooting up it (one every 7 blocks), fading in just over their head; 0.9 blocks wide,
+    96 tall.
+- **Sounds**: made by the game like all its sounds (no files), each modelled on the real thing
+  (`client/src/audio/lavaFx.ts`, the `lava_*` effects: about 19 s of sound in 1.7 MB of samples, each
+  at its own rate, 16 kHz for the rumbles up to the context's for the bright ones). A wood block ticks
+  each of the lobby's last 5 seconds, rising; the round starts on a big drum under a brass call. Each
+  banner has its sound (`BANNER_SOUNDS` in `client/src/lava/index.ts`): the lava rising (a rumble,
+  thick bubbles bursting and spattering, the crust crackling), PvP (the war horn), bounty (two strikes
+  of a bell, lower for the marked player), double points, hot zone, the red zone closing (a two-tone reed
+  horn), the final flood (an earth boom and a wave of molten rock rolling in). A point clinks two coins
+  (higher for x2 and a bounty), the hot zone chimes, being out is a plop into lava and a sizzle over a
+  falling note, the round ends on a tam-tam, or a fanfare for the winner. And the lava boils under the
+  player: a seamless 4 s bed of rumble and small bubbles, a big bubble bursting on it now and then at
+  different sizes, heard from 14 blocks over it, louder and brighter as it comes up, more of it in the
+  flood (`Ambient.setLava` in `client/src/audio/ambient.ts`, updated 5 times a second at most, only when
+  it changes; until the bed is made it plays a plainer loop, made once at 8000 samples a second). The
+  lava sounds are made last in the synth worker: the longest to make, and first heard seconds later.
+- **Where**: rules, timings and the lobby's places `server/src/sim/lava.ts` (shared); the match
+  `server/src/rooms/lavaMatch.ts` (hooked into `WorldRoom`: join, death, edits, drops, PvP gate, tick),
+  the lobby's blocks `server/src/rooms/lavaLobby.ts` and the arenas' riches `server/src/rooms/lavaOres.ts`; room state `LavaState` in
+  `server/src/rooms/schema/WorldState.ts`; browser `client/src/lava/index.ts` (sheet, red zone, next
+  zone, hot zone, bounty beam: 5 draw calls, at the island only; edit gate, lobby falls, sidebar,
+  banners, the lobby's countdown, results; the player is at the island whenever not near the lobby,
+  so a round that changes island as it starts never puts them back in the lobby),
+  wired in `client/src/main.ts` and `UI.lavaGo`.
+- Not built yet: the shop / power-ups (coins), spectator camera.
 
 ## World
 
@@ -329,8 +526,8 @@ All original or everyday names, every texture painted in code.
   **A hurt player flashes red** for everyone, and their cry is heard from where they are (any harm:
   blows, arrows, falls, fire): their own browser sets `ACT_HURT` (128 in `PlayerState.act`) for the
   first 0.4 s of their hurt cooldown; the striker sees the flash at once (`RemotePlayers.struck`, not
-  while the other is still in their cooldown). Dressed avatars tint their own materials, the simple
-  boxes their instance colour: no draw call added. **Creative** worlds: blows land too (pushed back,
+  while the other is still in their cooldown). Dressed avatars tint their own materials, the
+  stand-ins their instance colour: no draw call added. **Creative** worlds: blows land too (pushed back,
   the red flash, the cry) but hurt nobody and wear nothing, one on a player every half second
   (`GameSession.attackPlayer` sends the one hit a `tap`; `Survival.tap` starts only the hurt cooldown,
   so the flash shows). A Peaceful world has no blows. A fully charged hit while falling is a
@@ -399,10 +596,14 @@ All original or everyday names, every texture painted in code.
 
 ## First-person hand
 
-The player's own Boxity avatar arm is drawn in the lower right, like in block games
-(`client/src/hand/`): the right arm part of the avatar (its mesh and its skin texture with the shirt
-sleeve) is taken from an off-screen copy of the player's avatar and updates when the look changes.
-It holds the selected item: blocks as a small cube with their faces, tools, food and plants as a
+Only the held item is drawn in the lower right, no arm (the user, 2026-12-14; `client/src/hand/`).
+An empty hand shows nothing. A plain box arm is still there but never drawn (`armHolder.visible =
+false`): its fist is where the item sits and how it moves, so the item keeps every motion below.
+With no arm the item sits low in the corner and runs off the screen's bottom and right edges, as if
+held from just under the screen, never floating with a gap round it (the user, 2026-12-14:
+`HAND_POSE.block.pos` 0.5, -0.4, -0.74 at size 0.27; `flat.at` 0.12, -0.1 for tools and the rest). On
+a computer it stays right of the hotbar; on a phone upright it comes up from behind the hotbar.
+It is the selected item: blocks as a small cube with their faces, tools, food and plants as a
 pixel sprite with depth, gripped in the fist: a tool by the end of its handle (head up and forward),
 a torch or plant by its foot, a shield by its middle. Mining, placing, using or hitting strike with
 it: fast out and slow back (0.3 s), the arm reaching in and up towards the crosshair while the item
@@ -410,7 +611,31 @@ pitches forward about the fist, then a small dip on the way back; holding the bu
 It dips when the item changes, bobs when walking, lags a little behind the view, and is lit like the
 world (darker at night and in caves). The hotbar's items get their hand models built ahead in idle
 moments, so picking one never stalls a frame. Narrow phone screens move it in and shrink it a little.
-Cost: one extra render pass with 2 draw calls and a few hundred triangles.
+Cost: one extra render pass with 1 draw call (2 with an off-hand item) and a few hundred triangles.
+
+## Third person in the lobby
+
+In the lobby (and its build zone) the player sees their own avatar from behind, over the right
+shoulder (the user, 2026-12-14; `client/src/player/thirdPerson.ts`). In a round or when dead it is
+first person with the held item as above. It eases out in about 0.5 s and back in faster. There is
+no key to switch it.
+
+- **A separate render camera.** The game's camera stays at the eye, so aiming, mining, sound,
+  terrain culling and the "in lava" check do not change; only the picture is drawn from
+  `ThirdPerson.camera`: 4.2 blocks back, 0.45 up and 0.75 to the right of the eye. Screens
+  narrower than 16:10 move towards a phone-upright framing (390 x 844: 5.5 back, 0.77 up, 0.51 to
+  the side), so the avatar fits the width and stays clear of the crosshair.
+- **Walls:** the camera marches out through the blocks (0.15 steps) and stops 0.3 short of a solid
+  or opaque one: pulled in at once, eased back out. Closer than 1.1 blocks the avatar is not drawn.
+- **Crosshair:** what the eye aims at (the first block within 5, else the point 5 out) is projected
+  with the third-person camera and the crosshair moves there (`style.translate`, set only when its
+  pixel changes), so it marks what a click hits.
+- **The avatar:** the player's own `RemoteAvatar` with their look and proportions (redressed when
+  they change), walking, sneaking, looking up and down, swinging and the hurt flash like other
+  players see it.
+- **Cost:** off (round, first person) nothing. On: the avatar's draw calls (measured 27-33 calls,
+  47-53k triangles in the lobby at 1280 x 720, against 24-25 and 40k in first person), two short
+  marches a frame, nothing allocated per frame.
 
 ## Sound and feel
 
@@ -1098,7 +1323,20 @@ island out of what comes.
     atlas, plus an instanced quad per player that faces the camera. The names fade out from 36 to
     48 blocks.
   - **Avatars.** The nearest players wear their whole Boxity avatar: 10 on HIGH, 6 on MEDIUM, 3 on
-    LOW. A phone below 48 fps shows boxes (with names) until it is back at 57 fps or more.
+    LOW. A phone below 48 fps shows stand-ins (with names) until it is back at 57 fps or more.
+    Without the platform SDK (not loaded yet, or blocked) a dressed avatar is still built from
+    `player.glb`, in the player's plain skin from the CDN; it is dressed properly once the SDK is
+    there. If `player.glb` does not load, it is tried again every 15 s.
+  - **Stand-ins** (`client/src/network/playerModel.ts`). Everyone else is the avatar's own body, not
+    a plain box: `player.glb`'s six boxes with its skin layout (read from its UVs), in the player's
+    own skin. Their legs and arms swing as they walk (wider when they sprint), the head looks up and
+    down, and sneaking squats them so the eye stays where the sneaking eye is. They use the mobs'
+    walk shader and its compiled program. All stand-ins together are one instanced draw call
+    (72 triangles each), and none when everyone near is dressed. Skins share an atlas of 40 cells
+    (512 x 320, 640 KB). Cell 0 is a built-in skin (original), shown until a player's own skin has
+    loaded and whenever it cannot load. Skins come from the platform's composed look, else the
+    plain skin from the CDN, else the built-in one. The dressed rig uses the same order, so it is
+    never blank. New skins go to the GPU at most 4 times a second.
   - **Cost.** Each avatar now shares one skeleton between its body parts; there used to be six, each
     uploading its bones every frame. On a phone-speed CPU, 4 avatars went from costing 30 fps to
     about 10. Avatars out of view are not drawn.
@@ -1112,7 +1350,7 @@ island out of what comes.
     swing as they walk (wider when they run); the head turns up and down with their view; a hit,
     a placed block or a use swings the right arm, and mining keeps it swinging; eating lifts the
     food to the mouth; a drawn bow is held out with both arms; a raised shield comes up in front;
-    sneaking leans the body forward with the feet still on the ground (a box figure too). Each
+    sneaking leans the body forward with the feet still on the ground (a stand-in squats). Each
     player's position message also carries the pitch, the actions (`act`, `ACT_*` flags in
     `server/src/sim/constants.ts`) and a swing counter; they are only looks, the server checks the
     real hits, bites and blocks on their own messages. Six bones are turned from their rest pose,
@@ -1413,7 +1651,8 @@ sound or music files (the font is the only downloaded asset).
   sparse plucked melody in a random key, through a small comb reverb. Pieces of 1.5 - 2.5
   minutes alternate with quiet gaps. Notes are scheduled by a 300 ms timer (never per frame),
   and music plays while the game holds pointer lock. Audio stays off on phones, as before.
-- **Title screen:** a still photo of the world's most beautiful spot behind the menu: a village
+- **Title screen** (not shown in Lava Survival since 2026-12-14, and the photo is no longer in the
+  build): a still photo of the world's most beautiful spot behind the menu: a village
   on terraced flower meadows under a snowy peak, on a warm morning (`client/src/ui/titlebg/`,
   `title-1920.webp` 248 KB, and `title-1280.webp` 135 KB for phones, LOW and small screens). It
   is the game's own render (HIGH) of `TITLE_VIEW` (fixed seed and spot, `client/src/ui/titleworld/`).
@@ -1665,8 +1904,8 @@ of 100 ms, CPU 6 % of one core (peak 11 %), 114 MB; mining round trip 2.3 ms (95
 6.7 ms); 2.4 kB/s download per player. Desktop HIGH about 144 fps (95 % of frames above 140),
 76 draw calls, 199k triangles; phone LOW with a 4x slower CPU 132 fps (95 % of frames above 71),
 14 draw calls, 79k triangles. Headless Chrome is not held to 60 Hz, so fps shows the headroom.
-On LOW, other players are simple figures: two fully dressed avatars took half of every frame on
-the slowed phone. Every preset also keeps under its triangle budget (LOW 100k on screen, MEDIUM and HIGH 300k):
+On LOW, other players beyond the nearest few are stand-ins (one draw call for all of them): two
+fully dressed avatars took half of every frame on the slowed phone. Every preset also keeps under its triangle budget (LOW 100k on screen, MEDIUM and HIGH 300k):
 when a view stays above 90 % of it for a second (hilly worlds, lots of building), or any frame
 goes past it (turning towards a busy view), the render
 distance pulls in by half a chunk (the fog follows), again each second while it is still above,
@@ -1827,8 +2066,8 @@ the page was ready (DOMContentLoaded) in about 6 s instead of 28 s. What does it
   before its turn gets its model then). Tap to `mb:playable`: 0.4 s; first visit to standing in a new
   Survival world on normal 4G: 5.1 s (was 6.8), on slow 4G 6.4 s (was 8.6).
 - **The entering screen: no more standing in an empty sky.** Choosing a world (create, play, join,
-  Quick Join) puts up a screen at the tap (`ui/enterScreen.ts`): the boot screen's evening sky and
-  turning block, the world's name, a green bar with a step ("Shaping the land", "Building around
+  Quick Join) puts up a screen at the tap (`ui/enterScreen.ts`; in Lava it is the boot screen itself,
+  see Lava Survival above): a bar with a step ("Shaping the land", "Building around
   you", "Ready!") and a tip. It shows before the heavy part of starting the world (`nextPaint`), so
   it is on screen 7 ms after the tap instead of 0.8 s. It goes once the land round the player (out
   to 3 chunks, or the view distance) is drawn: made, meshed and in its region's meshes
@@ -1879,16 +2118,20 @@ npm run build   # client -> client/dist, server -> server/build
 npm start       # runs server/build/index.js
 ```
 
-The game ships to Boxity Legion (game id `minebuild`) from GitHub Actions
+Lava Survival ships to Boxity Legion (game id `lava-survival`, display name "Lava Survival";
+`GAME_SLUG` and `HOSTING_ID` in `client/src/bloxity/index.ts`) from GitHub Actions
 (`.github/workflows/deploy.yml`): `main` deploys the `prod` channel, `dev` the `dev` channel,
-each push to the live platform and (once `LEGION_DEPLOY_TOKEN_STAGE` exists) to stage.
+each push to the live platform and (once `LEGION_DEPLOY_TOKEN_STAGE` exists) to stage. Played at
+`https://lava-survival.play.bloxity.io` (prod) and `https://lava-survival.dev.play.bloxity.io` (dev);
+the HTTP API at `https://lava-survival.host.bloxity.io` (the game socket always goes through the
+matchmaker, never there).
 
 1. **Server image.** `server/Dockerfile` builds the game server (node 24 alpine, runs as
    the non-root `node` user, node is PID 1 so SIGTERM reaches it). The workflow pushes it to
-   `ghcr.io/<owner>/minebuild-server:<channel>-<sha>`; make that package public once after
+   `ghcr.io/<owner>/lava-survival-server:<channel>-<sha>`; make that package public once after
    the first push so Legion can pull it.
-2. **Deploy call.** A JSON `POST /v1/apps/minebuild/deploy` with the channel, image,
-   version (the commit) and `seatCap` 25 (one world's `MAX_ONLINE`).
+2. **Deploy call.** A JSON `POST /v1/apps/lava-survival/deploy` with the channel, image,
+   version (the commit) and `seatCap` 15 (one match's `LAVA_MAX_ONLINE`, the room's `maxClients`).
 3. **Frontend.** `client/dist` is zipped (without source maps) and uploaded for the same
    version.
 

@@ -92,6 +92,40 @@ export const FurnaceState = schema(
 )
 export type FurnaceState = SchemaType<typeof FurnaceState>
 
+export const LavaState = schema(
+  {
+    // PHASE_LOBBY / PHASE_ROUND / PHASE_END (sim/lava.ts)
+    phase: t.uint8(),
+    // seconds into the phase (lobby: the countdown left, -1 = waiting for players)
+    clock: t.float32(),
+    // rounds played in this room (1 = the first)
+    round: t.uint16(),
+    // the arena: centre, lava start and climb top (sim/lava.ts Arena)
+    cx: t.int32(),
+    cz: t.int32(),
+    base: t.int16(),
+    top: t.int16(),
+    cap: t.int16(),
+    // the arena's half side (96 x 96 every round: sim/lava.ts ARENA_HALF)
+    half: t.uint8(),
+    // the lobby island: its middle and its grass level (sim/lava.ts lobbyPlace, LOBBY_Y)
+    lx: t.int32(),
+    lz: t.int32(),
+    ly: t.int16(),
+    // players still in the round / players in the room
+    alive: t.uint8(),
+    total: t.uint8(),
+    // the bounty's session id ('' = none) and the hot zone's centre
+    bounty: t.string(),
+    hx: t.int32(),
+    hz: t.int32(),
+    // the leaderboard: JSON [[name, points, alive 0/1], ...] best first (top 5), sent when it changes
+    board: t.string()
+  },
+  'LavaState'
+)
+export type LavaState = SchemaType<typeof LavaState>
+
 export const WorldState = schema(
   {
     // world seed: every client generates the same terrain from it
@@ -121,7 +155,10 @@ export const WorldState = schema(
     furnaces: t.map(FurnaceState).view(),
 
     // what is written on signs, keyed by "x,y,z": the lines with '\n' between them (sim/signs.ts); everyone gets them
-    signs: t.map('string')
+    signs: t.map('string'),
+
+    // Lava Survival (mode 3): the match everyone sees (rooms/lavaMatch.ts)
+    lava: t.ref(LavaState)
   },
   'WorldState'
 )

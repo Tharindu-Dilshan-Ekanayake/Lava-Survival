@@ -2,22 +2,22 @@ import * as THREE from 'three'
 import { RemoteAvatar, type AvatarPose } from '../bloxity/avatar'
 import { boxity } from '../bloxity'
 import { quality } from '../bloxity/quality'
-import { ACT_HURT, ACT_SIT, ACT_SNEAK, EYE_HEIGHT as SHARED_EYE, PLAYER_HEIGHT, SNEAK_EYE_HEIGHT } from '../../../server/src/sim/constants.ts'
+import { ACT_HURT, ACT_SIT, ACT_SNEAK, ACT_SPRINT, EYE_HEIGHT as SHARED_EYE, PLAYER_HEIGHT, SNEAK_EYE_HEIGHT } from '../../../server/src/sim/constants.ts'
 import { STEP_EVERY, STEP_FIRST } from '../audio/underfoot'
 import NameTags from './nameTags'
 import { addHeldLight, heldGlow } from '../voxel/heldLight'
 import { Track, type Pose } from './interp'
 import { frameNow, isMobile, uploadFirst } from '../utils'
+import { buildPlayerGeometry, playerMaterial, SkinAtlas, skinUrls } from './playerModel'
 
 // Rendering for other players.
-//  - Everybody: 2 instanced meshes (body + head) = 2 draw calls, always.
-//  - The nearest N players (N from the quality preset) get a fully dressed
-//    Boxity avatar instead; the box instance is hidden for them.
+//  - The nearest N players (N from the quality preset and the governor below) get a fully dressed
+//    Boxity avatar.
+//  - Everyone else is the dressed avatar's own six-box body in their own skin, walking and looking
+//    about in the vertex shader (playerModel.ts): ONE instanced draw call for all of them.
 // Each player also owns a lightweight Group (no draw call) at their feet that
 // carries the rig and chat bubbles.
 const MAX_PLAYERS = 25
-const BODY_HEIGHT = 1.35
-const HEAD_SIZE = 0.45
 const EYE_HEIGHT = SHARED_EYE
 /** others' footsteps are worked out this near (blocks; audio hears them to 16) */
 const STEP_NEAR = 17
@@ -43,17 +43,15 @@ const TRI_BUDGET = { LOW: 100_000, MEDIUM: 300_000, HIGH: 300_000 } as const
 /** the tag floats this far above the eye (over the head) */
 const NAME_UP = 0.48
 
-// shared, module-level resources
-const bodyGeometry = new THREE.BoxGeometry(0.6, BODY_HEIGHT, 0.3)
-const headGeometry = new THREE.BoxGeometry(HEAD_SIZE, HEAD_SIZE, HEAD_SIZE)
-// (white: each box's own colour is its instance colour, red for a moment when hurt)
-const bodyMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff })
-const headMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff })
-const BODY_COLOR = new THREE.Color(0x2f6fd6)
-const HEAD_COLOR = new THREE.Color(0xe0b48a)
-const HURT_RED = new THREE.Color(0xff2a2a)
-const BODY_HURT = BODY_COLOR.clone().lerp(HURT_RED, 0.65)
-const HEAD_HURT = HEAD_COLOR.clone().lerp(HURT_RED, 0.65)
+// the stand-ins' instance colours: as they are, and red for a moment when hurt (as the dressed rig)
+const WHITE = new THREE.Color(1, 1, 1)
+const HURT_TINT = new THREE.Color(1, 0.42, 0.42)
+/** a sneaking stand-in is this much shorter (its eye where the sneaking eye is) */
+const CROUCH_SQUASH = 1 - SNEAK_EYE_HEIGHT / SHARED_EYE
+/** the stand-ins' walk, as the dressed rig's: stride (radians a block), full swing at this speed (blocks / s) */
+const STRIDE = 2.6
+const FULL_SWING_SPEED = 4.3
+const TWO_PI = Math.PI * 2
 /** a blow we strike shows on them at once for this long (ms; their own browser's word comes a moment later) */
 const STRUCK_MS = 400
 /** within this long of the last flash they cannot be hurt again (their hurt cooldown: no new flash) */
@@ -61,7 +59,6 @@ const HURT_COOLDOWN_MS = 500
 
 // scratch objects reused every frame (no allocation in the render loop)
 const dummy = new THREE.Object3D()
-const hidden = new THREE.Matrix4().makeScale(0, 0, 0)
 const ndc = new THREE.Vector3()
 // scratch for picking a player under the crosshair
 const pickBox = new THREE.Box3()
@@ -121,6 +118,12 @@ type Tracked = {
   stepDist: number
   /** how bright what they hold glows (a torch, a lantern...: heldLight.ts; 0 none) */
   glow: number
+  /** the stand-in's skin: its atlas cell (0 the built-in skin), the look and SDK state it was chosen for */
+  skin: number
+  skinLook: string
+  skinSdk: boolean
+  /** the stand-in's stride (radians) */
+  phase: number
 }
 
 const parseJson = (s: string | undefined): Record<string, never> => {
@@ -136,23 +139,23 @@ export default class RemotePlayers {
   constructor(scene: THREE.Scene, camera: THREE.Camera) {
     this.scene = scene
     this.camera = camera
-    this.body = new THREE.InstancedMesh(bodyGeometry, bodyMaterial, MAX_PLAYERS)
-    this.head = new THREE.InstancedMesh(headGeometry, headMaterial, MAX_PLAYERS)
-    this.body.count = 0
-    this.head.count = 0
+    this.skins = new SkinAtlas()
+    const geometry = buildPlayerGeometry()
+    // per stand-in: stride phase, swing, skin cell, the head's pitch (the walk in the vertex shader)
+    this.walk = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PLAYERS * 4), 4)
+    this.walk.setUsage(THREE.DynamicDrawUsage)
+    geometry.setAttribute('aWalk', this.walk)
+    this.bodies = new THREE.InstancedMesh(geometry, playerMaterial(this.skins.texture), MAX_PLAYERS)
+    this.bodies.count = 0
     // (hidden while empty: three still sets up an instanced mesh's buffers for a draw of none)
-    this.body.visible = this.head.visible = false
+    this.bodies.visible = false
     // instances move around the whole world, skip per-mesh frustum culling
-    this.body.frustumCulled = false
-    this.head.frustumCulled = false
-    // the instances are placed: the meshes stay at the origin (no matrix work per frame)
-    this.body.matrixAutoUpdate = this.head.matrixAutoUpdate = false
-    // every box has its colour from the start (the same shader all along: no compile at the first blow)
-    for (let i = 0; i < MAX_PLAYERS; i++) {
-      this.body.setColorAt(i, BODY_COLOR)
-      this.head.setColorAt(i, HEAD_COLOR)
-    }
-    scene.add(this.body, this.head)
+    this.bodies.frustumCulled = false
+    // the instances are placed: the mesh stays at the origin (no matrix work per frame)
+    this.bodies.matrixAutoUpdate = false
+    // every stand-in has its colour from the start (the same shader all along: no compile at the first blow)
+    for (let i = 0; i < MAX_PLAYERS; i++) this.bodies.setColorAt(i, WHITE)
+    scene.add(this.bodies)
     this.tags = new NameTags(scene)
   }
 
@@ -170,8 +173,14 @@ export default class RemotePlayers {
 
   scene: THREE.Scene
   camera: THREE.Camera
-  body: THREE.InstancedMesh
-  head: THREE.InstancedMesh
+  /** everyone not dressed: the six-box stand-ins (one draw call) */
+  bodies: THREE.InstancedMesh
+  private walk: THREE.InstancedBufferAttribute
+  private skins: SkinAtlas
+  /** stand-ins placed this frame */
+  private boxes = 0
+  /** the platform SDK is here this frame (a stand-in's skin is chosen again when it arrives) */
+  private hasSdk = false
   tracked = new Map<string, Tracked>()
   frame = 0
   index = 0
@@ -205,9 +214,13 @@ export default class RemotePlayers {
   ) {
     this.frame++
     this.index = 0
+    this.boxes = 0
     this.selfId = selfId
     this.now = frameNow()
     this.delta = delta
+    this.hasSdk = !!window.Legion?.SDK
+    // skins loaded since the last frame go to the GPU (and show from this frame)
+    this.skins.flush(this.now)
     // frame-rate independent smoothing
     this.alpha = 1 - Math.exp(-delta * 12)
     this.tags.begin()
@@ -227,13 +240,13 @@ export default class RemotePlayers {
       this.chooseDressed()
     }
 
-    this.body.count = this.index
-    this.head.count = this.index
-    this.body.visible = this.head.visible = this.index > 0
-    uploadFirst(this.body.instanceMatrix, this.index)
-    uploadFirst(this.head.instanceMatrix, this.index)
-    if (this.body.instanceColor) uploadFirst(this.body.instanceColor, this.index)
-    if (this.head.instanceColor) uploadFirst(this.head.instanceColor, this.index)
+    // only the stand-ins are instances (none at all when everyone near is dressed: no draw call)
+    const n = this.boxes
+    this.bodies.count = n
+    this.bodies.visible = n > 0
+    uploadFirst(this.bodies.instanceMatrix, n)
+    if (this.bodies.instanceColor) uploadFirst(this.bodies.instanceColor, n)
+    uploadFirst(this.walk, n)
   }
 
   /**
@@ -268,7 +281,8 @@ export default class RemotePlayers {
         equipped: '', proportions: '', emote: '', emoteAt: 0, playerId: p.playerId || id, moving: false,
         cell: -1, name: '', glow: 0,
         pose: { speed: 0, pitch: 0, act: 0, swing: 0, crouch: 0, held: '', off: '' },
-        struckAt: -1e9, hurtBit: false, hurtShown: false, hurtFrom: -1e9, stepDist: STEP_EVERY - STEP_FIRST
+        struckAt: -1e9, hurtBit: false, hurtShown: false, hurtFrom: -1e9, stepDist: STEP_EVERY - STEP_FIRST,
+        skin: 0, skinLook: '\u0000', skinSdk: false, phase: 0
       }
       this.tracked.set(id, s)
     }
@@ -290,7 +304,11 @@ export default class RemotePlayers {
     const run = this.delta > 0 ? walked / this.delta : 0
     pose.speed += (Math.min(8, run) - pose.speed) * a
     pose.crouch += ((p.act ?? 0) & ACT_SNEAK ? 1 - pose.crouch : -pose.crouch) * a
+    // the head's tilt arrives 10 times a second like the position: eased, not jumping between them
+    pose.pitch += ((p.rx ?? 0) - pose.pitch) * a
     const lift = pose.crouch * SNEAK_DROP
+    // the stride (a jump across the map is not a walk)
+    if (walked < 1.5) s.phase = (s.phase + walked * STRIDE) % TWO_PI
     s.x = drawn.x
     s.y = drawn.y
     s.z = drawn.z
@@ -356,8 +374,6 @@ export default class RemotePlayers {
       s.avatar.update(this.now, s.moving)
       const far = s.dist >= ANIMATE_FAR * ANIMATE_FAR
       if (s.root.visible && (!far || (this.frame + this.index) % 4 === 0)) {
-        // the head's tilt arrives 10 times a second like the position: eased, not jumping between them
-        pose.pitch += ((p.rx ?? 0) - pose.pitch) * a
         pose.act = p.act ?? 0
         pose.swing = p.swing ?? 0
         pose.held = p.held ?? ''
@@ -366,22 +382,31 @@ export default class RemotePlayers {
       }
     }
 
-    // positions are the remote camera (eye); build the body below it
-    if (s.avatar && s.avatar.model) {
-      // dressed: hide the box instance
-      this.body.setMatrixAt(this.index, hidden)
-      this.head.setMatrixAt(this.index, hidden)
-    } else {
+    // the stand-in's skin: chosen again when their look changes (or the SDK arrives: their composed look)
+    const look = p.equipped || ''
+    if (look !== s.skinLook || this.hasSdk !== s.skinSdk) {
+      s.skinLook = look
+      s.skinSdk = this.hasSdk
+      const next = this.skins.take(skinUrls(parseJson(look)))
+      this.skins.release(s.skin)
+      s.skin = next
+    }
+    // not dressed (yet): the stand-in, feet on the ground under their eye (a dressed one is drawn instead)
+    if (!(s.avatar && s.avatar.model) && s.root.visible) {
+      const k = this.boxes++
+      dummy.position.copy(s.root.position)
       dummy.rotation.set(0, s.ry, 0)
-      dummy.position.set(s.x, s.y + lift - HEAD_SIZE - BODY_HEIGHT / 2, s.z)
+      dummy.scale.set(1, 1 - pose.crouch * CROUCH_SQUASH, 1)
       dummy.updateMatrix()
-      this.body.setMatrixAt(this.index, dummy.matrix)
-
-      dummy.position.set(s.x, s.y - HEAD_SIZE / 2, s.z)
-      dummy.updateMatrix()
-      this.head.setMatrixAt(this.index, dummy.matrix)
-      this.body.setColorAt(this.index, s.hurtShown ? BODY_HURT : BODY_COLOR)
-      this.head.setColorAt(this.index, s.hurtShown ? HEAD_HURT : HEAD_COLOR)
+      this.bodies.setMatrixAt(k, dummy.matrix)
+      this.bodies.setColorAt(k, s.hurtShown ? HURT_TINT : WHITE)
+      const act = p.act ?? 0
+      const w = this.walk.array as Float32Array
+      w[k * 4] = s.phase
+      w[k * 4 + 1] = act & ACT_SIT ? 0 : Math.min(1, pose.speed / FULL_SWING_SPEED) * (act & ACT_SPRINT ? 1.25 : 1)
+      w[k * 4 + 2] = this.skins.cell(s.skin)
+      // the head bows down for a look down (pitch is up +)
+      w[k * 4 + 3] = -Math.max(-1.2, Math.min(1.2, pose.pitch))
     }
 
     this.index++
@@ -526,6 +551,7 @@ export default class RemotePlayers {
   private remove(id: string, s: Tracked) {
     s.avatar?.dispose()
     this.tags.release(s.cell)
+    this.skins.release(s.skin)
     this.scene.remove(s.root)
     this.tracked.delete(id)
   }
@@ -533,19 +559,19 @@ export default class RemotePlayers {
   clear() {
     for (const [id, s] of this.tracked) this.remove(id, s)
     this.solids.count = 0
-    this.body.count = 0
-    this.head.count = 0
-    this.body.visible = this.head.visible = false
+    this.bodies.count = 0
+    this.bodies.visible = false
     this.tags.begin()
     this.tags.end()
   }
 
   dispose() {
     this.clear()
-    this.body.parent?.remove(this.body)
-    this.head.parent?.remove(this.head)
-    this.body.dispose()
-    this.head.dispose()
+    this.bodies.parent?.remove(this.bodies)
+    this.bodies.geometry.dispose()
+    ;(this.bodies.material as THREE.Material).dispose()
+    this.bodies.dispose()
+    this.skins.dispose()
     this.tags.dispose()
   }
 }

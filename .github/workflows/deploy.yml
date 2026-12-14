@@ -1,13 +1,13 @@
-# Boxity Legion deploy for MineBuild (game id: minebuild).
+# Boxity Legion deploy for Lava Survival (game id: lava-survival).
 #
 #   main -> prod channel, dev -> dev channel.
 #   Every push deploys to the live platform; also to stage once LEGION_DEPLOY_TOKEN_STAGE exists.
 #   Manual runs (workflow_dispatch) pick ONE platform.
 #
 #   1. The game server (./server) is built as a Docker image and pushed to GHCR:
-#        ghcr.io/<owner>/minebuild-server:<channel>-<sha>
+#        ghcr.io/<owner>/lava-survival-server:<channel>-<sha>
 #      After the FIRST push, make the package public once (GitHub > Packages >
-#      minebuild-server > Package settings > Change visibility > Public).
+#      lava-survival-server > Package settings > Change visibility > Public).
 #   2. Legion is told to roll that image out (JSON deploy call, seatCap = players per pod).
 #   3. The client (client/dist) is zipped and uploaded as the frontend for the same version.
 #
@@ -35,9 +35,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GAME_ID: minebuild
-  # players per pod: the server's MAX_ONLINE (server/src/rooms/seats.ts, env WORLD_MAX_ONLINE)
-  SEAT_CAP: 25
+  GAME_ID: lava-survival
+  # players per pod: one Lava Survival match, the room's maxClients (server/src/rooms/seats.ts LAVA_MAX_ONLINE)
+  SEAT_CAP: 15
 
 jobs:
   targets:

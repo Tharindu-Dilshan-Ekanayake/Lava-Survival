@@ -99,6 +99,19 @@ const EFFECT_VOLUME: Record<EffectName, number> = {
   isle_warn: 0.22,
   achieve: 0.22,
   reward: 0.24,
+  // Lava Survival (lavaFx.ts: levelled against the earlier set by their loudness in 200 Hz - 5 kHz)
+  lava_tick: 0.14,
+  lava_start: 0.27,
+  lava_rise: 0.28,
+  lava_bounty: 0.24,
+  lava_warn: 0.16,
+  lava_flood: 0.36,
+  lava_point: 0.2,
+  lava_out: 0.3,
+  lava_end: 0.22,
+  // (the boil's: ambient.ts plays them at its own levels)
+  lava_bed: 0,
+  lava_pop: 0
 }
 /** each creature's sound (by mob type); a hurt one sounds the same, higher */
 const MOB_SOUND: Record<number, EffectName> = { 0: 'groan', 1: 'rattle', 2: 'squelch', 3: 'moo', 4: 'oink', 5: 'baa', 6: 'cluck', 7: 'snort', 8: 'bark', 33: 'neigh', 34: 'meow', 9: 'chitter', 10: 'squelch', 11: 'squelch', 12: 'groan', 13: 'rattle', 14: 'crackle', 15: 'wail', 16: 'squelch', 17: 'squelch', 18: 'groan', 19: 'hmm', 20: 'groan', 21: 'grunt', 22: 'grunt', 23: 'grunt', 24: 'cackle', 25: 'roar', 26: 'hmm', 30: 'blink', 31: 'roar', 32: 'groan' }
@@ -162,6 +175,10 @@ export default class Audio {
     this.breakBuffers = STEP_KINDS.map(() => [])
     this.stepBuffers = STEP_KINDS.map(() => [])
     const installEffect = (name: EffectName, buffer: AudioBuffer) => {
+      if (name === 'lava_bed' || name === 'lava_pop') {
+        this.ambient.setLavaSound(name, buffer)
+        return
+      }
       this.effects[name] = (MOB_SOUNDS.has(name) ? [0, 1, 2] : [0, 1]).map(() => {
         const a = route(new THREE.Audio(listener))
         a.setBuffer(buffer)
@@ -171,10 +188,12 @@ export default class Audio {
     }
     const jobs: SynthJob[] = []
     for (const material of STEP_KINDS) for (let v = 0; v < VARIANTS; v++) jobs.push({ id: jobs.length, kind: 'hit', material, variant: v })
-    for (const name of EFFECT_NAMES) jobs.push({ id: jobs.length, kind: 'effect', name })
+    for (const name of EFFECT_NAMES) if (!name.startsWith('lava_')) jobs.push({ id: jobs.length, kind: 'effect', name })
     for (const material of STEP_KINDS) for (let v = 0; v < VARIANTS; v++) jobs.push({ id: jobs.length, kind: 'step', material, variant: v })
-    // the breaking sounds last: the placing ones stand in until they are made
+    // the breaking sounds after: the placing ones stand in until they are made
     for (const material of STEP_KINDS) for (let v = 0; v < VARIANTS; v++) jobs.push({ id: jobs.length, kind: 'break', material, variant: v })
+    // Lava Survival's last (the longest to make, and first heard in a lobby's countdown, seconds later)
+    for (const name of EFFECT_NAMES) if (name.startsWith('lava_')) jobs.push({ id: jobs.length, kind: 'effect', name })
     const install = (job: SynthJob, buffer: AudioBuffer) => {
       if (job.kind === 'hit') this.hitBuffers[STEP_KINDS.indexOf(job.material)].push(buffer)
       else if (job.kind === 'break') this.breakBuffers[STEP_KINDS.indexOf(job.material)].push(buffer)
@@ -196,7 +215,14 @@ export default class Audio {
         install(job, buffer)
         if (e.data.id === jobs.length - 1) worker?.terminate()
       }
-      worker.postMessage({ sampleRate: ctx.sampleRate, jobs } satisfies SynthRequest)
+      // an old Safari makes no buffer under 22.05 kHz: the worker then makes those sounds at another rate
+      let minRate = 0
+      try {
+        ctx.createBuffer(1, 1, 16000)
+      } catch {
+        minRate = 22050
+      }
+      worker.postMessage({ sampleRate: ctx.sampleRate, minRate, jobs } satisfies SynthRequest)
     } else {
       // no workers: one small buffer per idle slot on the main thread
       const idle = (fn: () => void) =>
@@ -222,6 +248,11 @@ export default class Audio {
     this.sfx.gain.value = this.effectsVolume
     this.applyMaster()
     if (this.place) this.ambient.setPlace(this.place, this.light)
+    if (this.lavaNear > 0) this.ambient.setLava(this.lavaNear, this.lavaFlood)
+    // the lava's boil (Lava Survival) made in a quiet moment: up to ~50 ms on a slow phone the first time,
+    // a hitch at a round's start if left until the lava first comes near
+    else if (typeof requestIdleCallback === 'function') requestIdleCallback(() => this.ambient.warmLava(), { timeout: 8000 })
+    else setTimeout(() => this.ambient.warmLava(), 3000)
     this.syncBgm()
   }
 
@@ -234,6 +265,9 @@ export default class Audio {
   private effectsVolume = 1
   private place: Place | null = null
   private light: number | undefined
+  /** Lava Survival: how near the lava is under the player (0..1) and the final flood (setLava) */
+  private lavaNear = 0
+  private lavaFlood = false
 
   /** music slider in the game's own settings (0 = off) */
   disabled = false
@@ -290,6 +324,16 @@ export default class Audio {
   setWeather(rain: number, snow: number, storm: number, covered: boolean) {
     if (this.disabled || !this.ready) return
     this.ambient.setWeather(rain, snow, storm, covered)
+  }
+
+  /**
+   * Lava Survival (lava/index.ts, when it changes, a few times a second at most): how near the lava is
+   * under the player, 0 (far, or none) .. 1 (at the feet), and the final flood on: the lava's boil
+   */
+  setLava(near: number, flood: boolean) {
+    this.lavaNear = near
+    this.lavaFlood = flood
+    if (this.ready) this.ambient.setLava(near, flood)
   }
 
   /** thunder after a lightning strike `distance` blocks away (later and quieter further off) */

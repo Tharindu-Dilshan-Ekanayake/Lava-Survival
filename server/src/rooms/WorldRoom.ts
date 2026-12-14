@@ -9,7 +9,7 @@ import {
 import { sanitizeEquipped, sanitizeProportions } from '../bloxity/equipped.ts'
 import { VoxelWorld, chunkKey, chunkOf, packChunkSet } from '../sim/voxel.ts'
 import { GameSession } from '../sim/session.ts'
-import { GEN_LATEST, GEN_VOID, findWorldSpawn, spawnSpot } from '../sim/worldgen.ts'
+import { GEN_LATEST, GEN_LAVA, GEN_VOID, findWorldSpawn, spawnSpot } from '../sim/worldgen.ts'
 import Inventory, { applyInvOp, type InvOp, type ItemStack } from '../sim/inventory.ts'
 import { ACT_MASK, CHUNK, EYE_HEIGHT, HEIGHT } from '../sim/constants.ts'
 import { mobFlags, mobVariant, type SimPlayer } from '../sim/mobs.ts'
@@ -21,11 +21,12 @@ import type { ChestView } from '../sim/session.ts'
 import { isDaytime } from '../sim/time.ts'
 import { claimDaily, dailyState, dayOfStreak, rewardOf } from '../sim/daily.ts'
 import { hostname } from 'node:os'
-import { ACTIVE_MS, AFK_MS, MAX_ONLINE, isMember, mayTakeSeat } from './seats.ts'
+import { ACTIVE_MS, AFK_MS, LAVA_MAX_ONLINE, LAVA_SEATS, isMember, mayTakeSeat, seatsOf, type Seats } from './seats.ts'
 import { roomStats, statsEnabled, type RoomStats } from '../api/stats.ts'
 import { ChatLimiter, cleanChat, type ChatLine } from '../sim/chat.ts'
 import { packSign } from '../sim/signs.ts'
 import { TEAM_MAX, islandView, type IslandView, type IsleList } from '../sim/oneblock.ts'
+import { LavaMatch } from './lavaMatch.ts'
 
 /** tick times kept for load tests (GET /api/stats): the last TICK_RING ticks */
 const TICK_RING = 1200
@@ -42,6 +43,8 @@ const CHUNK_BURST = 1200
 const EMOTE_ID_RE = /^[a-f0-9]{24}$/i
 // simulation step (ms)
 const SIM_STEP = 100
+/** Lava Survival: the world clock stays at this time of day (late morning: bright, long shadows off) */
+const LAVA_DAY_TIME = 420
 const envNumber = (name: string, fallback: number) => {
   const v = Number(process.env[name])
   return Number.isFinite(v) && v > 0 ? v : fallback
@@ -169,7 +172,7 @@ type PlayerData = {
   /** just (re)spawned: other players' blows do nothing until then (ms; hitting someone ends it) */
   protectUntil?: number
   /** the last player who hit them and when (ms): named if they die soon after */
-  lastHit?: { name: string; at: number } | null
+  lastHit?: { name: string; at: number; id?: string } | null
 }
 
 /** survival spawns: a spot this far from the world spawn (blocks, picked at random), as far from everyone
@@ -217,8 +220,12 @@ const isDeadLocalOwner = (owner: string) => {
 }
 
 export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }> {
-  // ROOM SIZE (players per match). Boxity decides pods/CPU from this; never set seatCap.
-  maxClients = MAX_ONLINE
+  // ROOM SIZE (players per match: a Lava Survival match, LAVA_MAX_ONLINE = 15, everyone on its one map).
+  // Boxity decides pods/CPU from this; never set seatCap. The other world modes (hidden from the title)
+  // take their own size in onCreate (seatsOf: MAX_ONLINE).
+  maxClients = LAVA_MAX_ONLINE
+  /** this world's seats: online max and how many anyone may take (seats.ts seatsOf, set in onCreate) */
+  private seats: Seats = LAVA_SEATS
   // closed by the empty-room timer after saving (see onLeave)
   autoDispose = false
   // ~20 state patches / second
@@ -266,6 +273,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private get creative() {
     return this.meta.mode === 'creative'
   }
+  /** Lava Survival (rooms/lavaMatch.ts): rounds on fresh land while the lava rises; null in other worlds */
+  private lava: LavaMatch | null = null
   /** a One Block world (a void, every player on an island of their own: sim/oneblock.ts) */
   private get oneBlockWorld() {
     return this.state.gen === GEN_VOID
@@ -349,7 +358,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private creating = false
   private viewTick = 0
   /** what the room listing shows (worldId must stay in it: joins by world id match on it) */
-  private listingMeta: { worldId: string; publicName: string; online: number; maxOnline: number; persistent: boolean } = { worldId: '', publicName: '', online: 0, maxOnline: MAX_ONLINE, persistent: false }
+  private listingMeta: { worldId: string; publicName: string; online: number; maxOnline: number; persistent: boolean } = { worldId: '', publicName: '', online: 0, maxOnline: LAVA_MAX_ONLINE, persistent: false }
   private furnacePos = new Map<string, [number, number]>()
   /** chunks edited since the last save */
   private dirtyChunks = new Set<number>()
@@ -401,7 +410,9 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     client.send('block', { x, y, z, id: this.world.getBlock(x, y, z) })
   }
 
-  private editAllowed(x: number, y: number, z: number) {
+  private editAllowed(x: number, y: number, z: number, id?: string) {
+    // Lava Survival: only players in the round, inside the arena, under the build limit
+    if (this.lava && (id === undefined || !this.lava.canEdit(id, x, y, z))) return false
     return this.world.editCount < MAX_EDITS || this.world.editAt(x, y, z) !== undefined
   }
 
@@ -485,6 +496,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
    * another. The browser then puts the player on the real ground there (control: settle).
    */
   private pickSpawn(selfId: string) {
+    // Lava Survival: up on the lobby
+    if (this.lava) return this.lava.lobbyFor(selfId)
     // One Block: on their own island
     if (this.oneBlockWorld) return this.session.isleSpot(this.isleOwner(selfId)) ?? this.spawn
     const others: { x: number; z: number }[] = []
@@ -649,7 +662,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         bed: pd.bed,
         job: this.session.jobOf(client.sessionId),
         publicName: this.meta.publicName ?? this.worldId,
-        maxOnline: MAX_ONLINE,
+        maxOnline: this.seats.max,
         private: !!this.meta.private,
         ...(this.oneBlockWorld ? { isle: this.isleViewFor(client.sessionId) } : {}),
         // the creator shares this address (W05-7KQ); nobody else is sent it
@@ -772,6 +785,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const applied = applyInvOp(pd.inv, msg.op, {
         // 3x3 crafting and Recipe Book fills need a crafting table within reach
         tableNear: (msg.op.op === 'craft' || msg.op.op === 'fill') && msg.op.size === 3 ? this.session.tableNear(p) : false,
+        // Lava Survival: a crafting table or a tool straight from the inventory (sim/quickcraft.ts)
+        quickCraft: !!this.lava,
         // stonecutting needs a stonecutter within reach
         cutterNear: msg.op.op === 'cut' ? this.session.cutterNear(p) : false,
         // the enchanting altar, anvil and grindstone the player uses (within reach)
@@ -781,7 +796,10 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         grindstoneNear: msg.op.op === 'grind' && !!this.session.stationAt(p, msg.op.at, 'grindstone'),
         smithingNear: msg.op.op === 'smith' && !!this.session.stationAt(p, msg.op.at, 'smithing'),
         onGrind: xp => this.session.grindXp((msg.op as { at?: unknown }).at, xp),
-        spill: stacks => this.session.spill(p, stacks),
+        // (Lava Survival: what a player waiting in the lobby throws out is gone, not left lying there)
+        spill: stacks => {
+          if (!this.lava || this.lava.isAlive(client.sessionId)) this.session.spill(p, stacks)
+        },
         chest: view?.slots ?? null,
         chestRule: pd.openChest ? this.session.chestRuleAt(pd.openChest) : undefined
       })
@@ -812,7 +830,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg) return
-      if (!this.editAllowed(msg.x, msg.y, msg.z) || !this.session.bucket(p, msg.x, msg.y, msg.z, pd.inv)) this.correct(client, msg.x, msg.y, msg.z)
+      if (!this.editAllowed(msg.x, msg.y, msg.z, client.sessionId) || !this.session.bucket(p, msg.x, msg.y, msg.z, pd.inv)) this.correct(client, msg.x, msg.y, msg.z)
       this.ack(client, pd, msg.seq)
     },
 
@@ -822,7 +840,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg) return
-      if (!this.session.useOn(p, msg.x, msg.y, msg.z, pd.inv)) this.correct(client, msg.x, msg.y, msg.z)
+      if ((this.lava && !this.lava.canEdit(client.sessionId, msg.x, msg.y, msg.z)) || !this.session.useOn(p, msg.x, msg.y, msg.z, pd.inv)) this.correct(client, msg.x, msg.y, msg.z)
       this.ack(client, pd, msg.seq)
     },
 
@@ -866,7 +884,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg) return
-      if (!this.editAllowed(msg.x, msg.y, msg.z) || this.session.breakBlock(p, msg.x, msg.y, msg.z, pd.inv) < 0) this.correct(client, msg.x, msg.y, msg.z)
+      if (!this.editAllowed(msg.x, msg.y, msg.z, client.sessionId) || this.session.breakBlock(p, msg.x, msg.y, msg.z, pd.inv) < 0) this.correct(client, msg.x, msg.y, msg.z)
       this.ack(client, pd, msg.seq)
     },
 
@@ -875,7 +893,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg) return
-      if (!this.editAllowed(msg.x, msg.y, msg.z) || !this.session.placeBlock(p, msg.x, msg.y, msg.z, msg.id, pd.inv)) this.correct(client, msg.x, msg.y, msg.z)
+      if (!this.editAllowed(msg.x, msg.y, msg.z, client.sessionId) || !this.session.placeBlock(p, msg.x, msg.y, msg.z, msg.id, pd.inv)) this.correct(client, msg.x, msg.y, msg.z)
       this.ack(client, pd, msg.seq)
     },
 
@@ -885,6 +903,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg || typeof msg.target !== 'string') return
+      // Lava Survival: only players in the round fight (the lobby watches)
+      if (this.lava && !this.lava.isAlive(client.sessionId)) return
       // striking ends your own spawn guard
       pd.protectUntil = 0
       // (the session checks reach, the swing and the spawn guard; a hit names the striker: onPvpHit)
@@ -904,6 +924,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     // let go of a drawn bow: the server traces the arrow (and uses up the arrow, wears the bow)
     shoot: (client: Client, msg: ShootMessage) => {
       this.active(client)
+      if (this.lava && !this.lava.isAlive(client.sessionId)) return
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg) return
@@ -929,6 +950,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     // content phase 9: throw the held splash potion along (dx, dy, dz)
     throw: (client: Client, msg: ShootMessage) => {
       this.active(client)
+      if (this.lava && !this.lava.isAlive(client.sessionId)) return
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg) return
@@ -1013,7 +1035,15 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       if (!p || !pd || !msg) return
       const dead = !!msg.dead
       // (creative: nobody dies; a stray message drops nothing)
-      if (dead && !p.dead && !this.creative) {
+      if (dead && !p.dead && this.lava) {
+        // Lava Survival: out of the round (the match names the killer and sends them up to the lobby)
+        this.session.playerDied({ id: client.sessionId, x: p.x, y: p.y, z: p.z, dead: false }, pd.inv)
+        const hit = pd.lastHit
+        const killer = hit && Date.now() - hit.at < KILL_CREDIT_MS ? hit.id ?? null : null
+        if (hit && killer) this.broadcast('chat', { from: '', name: '', text: `${this.nameOf(client.sessionId)} was slain by ${hit.name}` } satisfies ChatLine)
+        pd.lastHit = null
+        this.lava.died(client.sessionId, killer)
+      } else if (dead && !p.dead && !this.creative) {
         this.session.playerDied({ id: client.sessionId, x: p.x, y: p.y, z: p.z, dead: false }, pd.inv)
         // killed by another player (hit in the last seconds): everyone hears who did it
         const hit = pd.lastHit
@@ -1172,12 +1202,14 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.meta = { publicName: this.worldId }
     }
 
+    // Lava Survival: its worlds are a sea of lava with the rounds' islands in it (sim/worldgen.ts GEN_LAVA)
+    if (this.meta.mode === 'lava') gen = GEN_LAVA
     this.state.seed = seed
     this.state.gen = gen
-    this.state.mode = this.creative ? 1 : gen === GEN_VOID ? 2 : 0
+    this.state.mode = this.creative ? 1 : gen === GEN_VOID ? 2 : this.meta.mode === 'lava' ? 3 : 0
     this.state.peaceful = this.meta.difficulty === 'peaceful'
     this.world = new VoxelWorld(seed, { generate: true, maxChunks: 1024, gen: { version: gen } })
-    for (const c of chunks) this.world.setChunkEdits(c.cx, c.cz, c.packed)
+    if (this.meta.mode !== 'lava') for (const c of chunks) this.world.setChunkEdits(c.cx, c.cz, c.packed)
     // edits reach players as 'block' messages (session onBlock) and as chunk replies, not as room state
     this.world.onEdit = (x, _y, z) => {
       this.dirtyChunks.add(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)))
@@ -1206,7 +1238,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
           if (apd) apd.protectUntil = 0
           if (!tpd) return
           const me = this.state.players.get(attackerId)
-          tpd.lastHit = { name: (me?.displayName || me?.username || '').trim() || 'a player', at: Date.now() }
+          tpd.lastHit = { name: (me?.displayName || me?.username || '').trim() || 'a player', at: Date.now(), id: attackerId }
         },
         onPickup: (playerId, item, count) => {
           const pd = this.players.get(playerId)
@@ -1291,7 +1323,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     this.session.peaceful = this.meta.difficulty === 'peaceful'
     // the spawn guard: a player who just (re)spawned cannot be hurt by other players for a moment
     this.session.canBeHit = id => Date.now() >= (this.players.get(id)?.protectUntil ?? 0)
-    if (chests.length) this.session.chests.load(chests.map(c => [c.key, c.slots]))
+    // (Lava Survival keeps no land, so no chests either: each round's loot chests are put in fresh)
+    if (chests.length && this.meta.mode !== 'lava') this.session.chests.load(chests.map(c => [c.key, c.slots]))
     this.session.resumeBrewing()
     // planted crops keep growing after a restart
     this.session.loadCrops(this.world.chunkEdits)
@@ -1299,21 +1332,59 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     if (savedMobs) this.session.sim.load(savedMobs)
     // One Block: the players' islands (their blocks are edits, loaded above)
     if (gen === GEN_VOID) this.session.loadOneBlock(savedIsles)
+    // the room's size: a Lava Survival match's (15, all seats open) or an ordinary world's
+    this.seats = seatsOf(this.meta.mode)
+    if (this.maxClients !== this.seats.max) this.maxClients = this.seats.max
+    // Lava Survival: no monsters, fighting only when the round opens it, every round on fresh land (with
+    // riches put in: rooms/lavaOres.ts), mined ore straight into metal
+    if (this.meta.mode === 'lava') {
+      this.session.peaceful = true
+      this.session.pvpGate = id => !!this.lava?.canHit(id)
+      this.session.noDropsAt = (x, y, z) => !!this.lava?.noDrops(x, y, z)
+      this.session.smeltOres = true
+      this.session.time = LAVA_DAY_TIME
+      this.lava = new LavaMatch({
+        state: this.state,
+        world: this.world,
+        session: this.session,
+        seed,
+        gen,
+        clients: () => this.clients,
+        inventory: id => this.players.get(id)?.inv ?? null,
+        nameOf: id => this.nameOf(id),
+        invChanged: id => {
+          const pd = this.players.get(id)
+          const c = this.clients.find(k => k.sessionId === id)
+          if (!pd || !c) return
+          pd.invDirty = true
+          this.flushInventory(c, pd)
+        },
+        setSpawn: (id, at) => {
+          const pd = this.players.get(id)
+          if (pd) pd.spawn = at
+          this.clients.find(k => k.sessionId === id)?.send('spawn', at)
+        },
+        chat: text => this.broadcast('chat', { from: '', name: '', text } satisfies ChatLine)
+      })
+    }
     if (furnaces.length) {
       this.session.furnaces.load(furnaces)
       for (const [key, data] of this.session.furnaces.furnaces) this.mirrorFurnace(key, data)
     }
-    // signs: in the room state for everyone; a change is saved with the world record
-    if (signs) this.session.signs.load(signs)
+    // signs: in the room state for everyone; a change is saved with the world record (Lava Survival keeps
+    // no land, so no signs either)
+    if (signs && !this.lava) this.session.signs.load(signs)
     for (const [key, lines] of this.session.signs.signs) this.state.signs.set(key, packSign(lines))
     this.session.signs.onChange = (key, lines) => {
       if (lines) this.state.signs.set(key, packSign(lines))
       else this.state.signs.delete(key)
       this.worldDirty = true
     }
+    // Lava Survival: the lobby island goes up, then the first arena
+    this.lava?.start()
     this.state.time = this.session.time
     // the world id in the listing: joinOrCreate({ worldId }) finds this room (filterBy), Browse lists it
-    this.listingMeta = { worldId: this.worldId, publicName: this.meta.publicName ?? this.worldId, online: 0, maxOnline: MAX_ONLINE, persistent: this.persistent }
+    this.listingMeta = { worldId: this.worldId, publicName: this.meta.publicName ?? this.worldId, online: 0, maxOnline: this.seats.max, persistent: this.persistent }
     this.setMetadata({ ...this.listingMeta })
 
     if (statsEnabled) roomStats.set(this.roomId, () => this.takeStats())
@@ -1341,8 +1412,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private async saveWorld() {
     if (!this.persistent || !this.store) return
     this.worldDirty = false
-    // only the chunks edited since the last save are written
-    const keys = [...this.dirtyChunks]
+    // only the chunks edited since the last save are written (Lava Survival keeps no land: every round is fresh)
+    const keys = this.lava ? [] : [...this.dirtyChunks]
     this.dirtyChunks.clear()
     try {
       let ok = true
@@ -1353,9 +1424,9 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         })
         ok = await this.store.saveChunks(this.worldId, this.owner, chunks)
       }
-      // chests changed since the last save (a removed chest is deleted)
+      // chests changed since the last save (a removed chest is deleted; none in Lava Survival, like its land)
       const chestStore = this.session.chests
-      const chestKeys = [...chestStore.dirty]
+      const chestKeys = this.lava ? [] : [...chestStore.dirty]
       chestStore.dirty.clear()
       if (ok && chestKeys.length) {
         const records = chestKeys.map(key => {
@@ -1504,6 +1575,11 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
 
   private runTick(dtMs: number) {
     const dt = Math.min(dtMs, 250) / 1000
+    if (this.lava) {
+      this.lava.tick(dt)
+      // always bright midday in the arena
+      this.session.time = LAVA_DAY_TIME
+    }
     this.simPlayers.length = 0
     this.state.players.forEach((p, id) => {
       const pd = this.players.get(id)
@@ -1788,7 +1864,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       // players in (and joins already let in) take seats; checked after the last await, so two joins
       // at once never both take the last seat
       const waits = waiting.map(e => ({ key: e.key, member: e.member, since: e.since, offerUntil: e.offerUntil }))
-      if (!mayTakeSeat(key, member, this.players.size + this.seatsPending, waits, Date.now())) {
+      if (!mayTakeSeat(key, member, this.players.size + this.seatsPending, waits, Date.now(), this.seats)) {
         throw new Error(`world ${this.worldId} is full`)
       }
       this.seatsPending++
@@ -1888,6 +1964,15 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.session.oneBlock?.rename(this.isleOwner(client.sessionId), (auth.displayName || auth.username || '').trim() || 'Player')
       pd.spawn = this.pickSpawn(client.sessionId)
     }
+    // Lava Survival: up on the lobby with empty hands and full health (nothing carries over between visits)
+    if (this.lava) {
+      pd.bed = null
+      pd.survival = null
+      const at = this.lava.joined(client.sessionId)
+      pd.spawn = at
+      livePos = { x: at.x, y: at.y + EYE_HEIGHT, z: at.z }
+      pd.invDirty = true
+    }
     const p = new PlayerState()
     let pos = livePos ?? (rec?.pos && rec.pos.y > 0 && rec.pos.y < HEIGHT ? { x: rec.pos.x, y: rec.pos.y + EYE_HEIGHT, z: rec.pos.z } : null)
     // first time here (either mode): a spot of their own, away from the players already in
@@ -1923,7 +2008,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     if (key && (carried || (auth.accountId && !rec && !livePos))) void this.savePlayer(client.sessionId, pd)
     // friend-join toasts: everyone else hears who came in (players far away are not in their view)
     if (auth.username) this.broadcast('joined', { username: auth.username }, { except: client })
-    console.log(`[world] ${this.worldId}: ${client.sessionId} joined as ${auth.playerId}${rec ? ' (saved progress)' : ''} (${this.clients.length}/${MAX_ONLINE})`)
+    console.log(`[world] ${this.worldId}: ${client.sessionId} joined as ${auth.playerId}${rec ? ' (saved progress)' : ''} (${this.clients.length}/${this.seats.max})`)
   }
 
   async onLeave(client: Client) {
@@ -1951,9 +2036,10 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     this.players.delete(client.sessionId)
     this.state.players.delete(client.sessionId)
     this.session.forget(client.sessionId)
+    this.lava?.left(client.sessionId)
     this.updateOnline(pd ? Date.now() : undefined)
     this.sendSleepers()
-    console.log(`[world] ${this.worldId}: ${client.sessionId} left (${this.clients.length}/${MAX_ONLINE})`)
+    console.log(`[world] ${this.worldId}: ${client.sessionId} left (${this.clients.length}/${this.seats.max})`)
 
     // autosave what changed whenever a player leaves; the last one out closes the room
     void this.saveAll(false)

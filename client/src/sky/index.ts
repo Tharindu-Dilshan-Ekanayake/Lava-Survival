@@ -21,7 +21,7 @@ import { perlin } from '../../../server/src/sim/noise.ts'
 import { quality } from '../bloxity/quality'
 import type { SkyWeather } from '../weather'
 
-const DAY_SKY = new THREE.Color(0x76b6f2)
+const DAY_SKY = new THREE.Color(0xc0d8ff)
 const WATER_FOG = new THREE.Color(0x173a8a)
 const LAVA_FOG = new THREE.Color(0xb8400c)
 const DAY_LIGHT = new THREE.Color(1, 0.985, 0.95)
@@ -53,8 +53,9 @@ const DRIFT_LIGHT = new THREE.Color(0.86, 0.84, 1)
 const NIGHT_LIGHT = new THREE.Color(0.72, 0.8, 1)
 const DUSK_LIGHT = new THREE.Color(1, 0.8, 0.64)
 // the dome: top of the sky and horizon by day, by night and at sunset; the glow round a low sun
-const DAY_ZENITH = new THREE.Color(0x4f8fe2)
-const DAY_HORIZON = new THREE.Color(0x9ccdf6)
+// (by day the classic blocky-sandbox sky: a soft periwinkle blue over a pale haze the land fades into)
+const DAY_ZENITH = new THREE.Color(0x78a7ff)
+const DAY_HORIZON = new THREE.Color(0xc0d8ff)
 const NIGHT_ZENITH = new THREE.Color(0x020409)
 const NIGHT_HORIZON = new THREE.Color(0x0a1222)
 const DUSK_ZENITH = new THREE.Color(0x34407e)

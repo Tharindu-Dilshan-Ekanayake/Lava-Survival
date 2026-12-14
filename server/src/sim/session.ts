@@ -42,6 +42,7 @@ import {
   isLitFurnace,
   useAction,
   ORE_XP,
+  ORE_BLOCK,
   canHarvest,
   ATTACH,
   COMPOST,
@@ -65,7 +66,7 @@ import { CHEST_SIZE, ChestStore } from './chests.ts'
 import { DAY_LENGTH } from './constants.ts'
 import { MOB_DEFS } from './mobs.ts'
 import { HEIGHT, PLAYER_HALF_WIDTH, PLAYER_HEIGHT } from './constants.ts'
-import { FUEL, FurnaceStore, type FurnaceData, type FurnaceSlot } from './furnace.ts'
+import { FUEL, FurnaceStore, SMELTING, type FurnaceData, type FurnaceSlot } from './furnace.ts'
 import Inventory, { cleanStack, consumeForPlace, eatHeld, swapHeld, wearForAttack, wearForBreak, type ItemStack, type Slots } from './inventory.ts'
 import {
   CRIT,
@@ -92,7 +93,7 @@ import { BEACON_BASE, BEACON_EFFECTS, BEACON_NEEDS } from './content/data/drift.
 import { isRail, shapeRail } from './rails.ts'
 import { findRecipe } from './crafting.ts'
 import { EYE_HEIGHT } from './constants.ts'
-import { GEN_VOID, findSpawn, findWorldSpawn, structureLootAt, villageAt } from './worldgen.ts'
+import { GEN_LAVA, GEN_VOID, findSpawn, findWorldSpawn, structureLootAt, villageAt } from './worldgen.ts'
 import { VILLAGE_RADIUS } from './villages.ts'
 import { PROFESSIONS, nextLevelXp, offersOf, tradeDone, tradeList, tradePrice, type Offer } from './townsfolk.ts'
 import { LEVEL_XP } from './content/data/townsfolk.ts'
@@ -371,7 +372,19 @@ export class GameSession {
    * One Block (an island each: players visit and look round, nobody fights; the user, 2026-12-08)
    */
   private pvpOpen(playerId: string) {
+    // Lava Survival: the match decides (no monsters there, yet fighting opens part way through a round)
+    if (this.pvpGate) return this.pvpGate(playerId) && this.canBeHit(playerId)
     return !this.sim.peaceful && !this.oneBlock && this.canBeHit(playerId)
+  }
+  /** Lava Survival (rooms/lavaMatch.ts): may this player be hurt by another now? null: the usual rules */
+  pvpGate: ((playerId: string) => boolean) | null = null
+  /** Lava Survival: a block broken here drops nothing (the lobby's build zone, where blocks are free) */
+  noDropsAt: ((x: number, y: number, z: number) => boolean) | null = null
+  /** Lava Survival: mined ore drops its metal ready to use (iron and gold ingots: no time to smelt in a round) */
+  smeltOres = false
+  /** put a block down from outside a player's action (the Lava Survival lobby); everyone near is told */
+  putBlock(x: number, y: number, z: number, id: number) {
+    this.setBlock(x, y, z, id)
   }
   /** planted things ("x,y,z") that may still grow: crops, stems, bushes, saplings, reeds, cacti */
   crops = new Set<string>()
@@ -895,6 +908,13 @@ export class GameSession {
     this.stock(editKey(x, y, z), table)
   }
 
+  /** Lava Survival (rooms/lavaOres.ts): a loot chest just put in a round's arena gets its contents (whatever it held before is gone) */
+  stockChest(x: number, y: number, z: number, table: string) {
+    const key = editKey(x, y, z)
+    this.chests.chests.delete(key)
+    this.stock(key, table)
+  }
+
   /** a chest's loot (rolled from a table; a few tries at an empty roll), each stack in a random free slot */
   private stock(key: string, table: string) {
     const slots = this.chests.ensure(key)
@@ -1233,8 +1253,16 @@ export class GameSession {
     this.setBlock(x, y, z, result, isle !== undefined)
     const held = inv.held
     const gentle = enchLevel(held, 'featherhand') > 0
-    const creative = this.creative
+    const creative = this.creative || !!this.noDropsAt?.(x, y, z)
     const drops: ItemStack[] = creative ? [] : blockDrops(id, held?.id ?? null, this.random, { bounty: enchLevel(held, 'bounty'), gentle })
+    if (this.smeltOres && ORE_BLOCK[id])
+      for (const s of drops) {
+        const to = SMELTING[s.id]
+        if (to) {
+          s.id = to.id
+          s.count *= to.count
+        }
+      }
     // gems and minerals give experience (not when they drop as their ore block)
     const oreXp = ORE_XP[id]
     if (oreXp && !creative && !gentle && canHarvest(id, held?.id)) this.sim.spawnOrbs(x + 0.5, y + 0.5, z + 0.5, oreXp[0] + Math.floor(this.random() * (oreXp[1] - oreXp[0] + 1)))
@@ -2560,7 +2588,7 @@ export class GameSession {
   /** (once a second) a player with an Ill Omen who walks into a village where folk live brings a raid on it */
   private omens() {
     const seed = this.world.seed
-    if ((this.world.genVersion ?? 1) < 3 || this.world.genVersion === GEN_VOID || seed === undefined) return
+    if ((this.world.genVersion ?? 1) < 3 || this.world.genVersion === GEN_VOID || this.world.genVersion === GEN_LAVA || seed === undefined) return
     for (const q of this.players) {
       if (q.dead) continue
       const inv = this.inventories(q.id)

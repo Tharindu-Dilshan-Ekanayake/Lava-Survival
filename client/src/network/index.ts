@@ -208,6 +208,8 @@ export default class Network {
   onMorning?: () => void
   /** a (re)connection to a room: inventory sequence numbers start again */
   onAttach?: () => void
+  /** a room joined (Lava Survival registers its own messages here) */
+  onRoom?: (room: Room) => void
   /** edits of the chunks we asked for (packChunkSet buffer) */
   onChunkEdits?: (buf: Uint8Array) => void
   /** connected again after a drop / sign-in: the world must be streamed again (edits may have changed) */
@@ -383,7 +385,7 @@ export default class Network {
       seed: s.seed,
       gen: s.gen || 1,
       time: s.time ?? 0,
-      mode: s.mode === 1 ? 'creative' : s.mode === 2 ? 'oneblock' : 'survival',
+      mode: s.mode === 1 ? 'creative' : s.mode === 2 ? 'oneblock' : s.mode === 3 ? 'lava' : 'survival',
       difficulty: s.peaceful ? 'peaceful' : 'normal',
       welcome: w
     }
@@ -471,6 +473,7 @@ export default class Network {
       else if (w && 'isle' in w) this.onIsland?.(w.isle ?? null, null)
     })
     this.onAttach?.()
+    this.onRoom?.(room)
     // handlers are in place: now ask for our saved position / stats / inventory
     room.send('hello', {})
     this.heardTime = room.state.time ?? 0

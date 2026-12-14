@@ -36,7 +36,8 @@ import {
   estimateWait,
   isMember,
   planOffers,
-  queueOrder
+  queueOrder,
+  seatsOf
 } from '../rooms/seats.ts'
 const BROWSE_LIMIT = 50
 /** active worlds read for Browse (sorted by online here; busy worlds are always recently active) */
@@ -231,14 +232,18 @@ const oneBlockHome = async (store: MenuStore, keys: (string | null)[], hint: str
   return null
 }
 
-/** Quick Play's pick: the busiest active world of `mode` with a free public seat and no queue, or { create: true } */
+/**
+ * Quick Play's pick: the busiest active world of `mode` with a free public seat and no queue, or
+ * { create: true }. Lava Survival: a match fills up to its 15 players, then the next one opens (its own map).
+ */
 const busiest = async (store: MenuStore, mode: ReturnType<typeof worldModeOf>, exclude: Set<string>) => {
   const now = Date.now()
+  const seats = seatsOf(mode)
   // active worlds with a free public seat; a world with a queue is full for newcomers
-  const open = (await store.activeWorlds(now - ACTIVE_MS, BROWSE_SCAN)).filter(w => !w.private && w.mode === mode && !exclude.has(w.worldId) && w.online < PUBLIC_SEATS)
+  const open = (await store.activeWorlds(now - ACTIVE_MS, BROWSE_SCAN)).filter(w => !w.private && w.mode === mode && !exclude.has(w.worldId) && w.online < seats.open)
   const queues = open.length ? await store.queueCounts(open.map(w => w.worldId), now) : new Map<string, number>()
   const pick = open.filter(w => !queues.get(w.worldId)).sort((a, b) => b.online - a.online || b.lastActiveAt - a.lastActiveAt)[0]
-  return pick ? { maxOnline: MAX_ONLINE, publicSeats: PUBLIC_SEATS, ...publicWorld(pick) } : { maxOnline: MAX_ONLINE, publicSeats: PUBLIC_SEATS, create: true as const }
+  return pick ? { maxOnline: seats.max, publicSeats: seats.open, ...publicWorld(pick) } : { maxOnline: seats.max, publicSeats: seats.open, create: true as const }
 }
 
 const quickPlay = createEndpoint('/api/quickplay', { method: 'GET' }, async ctx => {
@@ -291,7 +296,8 @@ const queueJoin = createEndpoint('/api/queue', { method: 'POST' }, async ctx => 
     await store.queueTouch(worldId, key, member, now)
     const entries = await store.queueActive(worldId, now)
     // seats freed since the last look go to the next players in order (held QUEUE_OFFER_MS)
-    for (const k of planOffers(entries, w.online, now)) {
+    const seats = seatsOf(w.mode)
+    for (const k of planOffers(entries, w.online, now, seats)) {
       await store.queueOffer(worldId, k, now + QUEUE_OFFER_MS)
       const e = entries.find(x => x.key === k)
       if (e) e.offerUntil = now + QUEUE_OFFER_MS
@@ -308,8 +314,8 @@ const queueJoin = createEndpoint('/api/queue', { method: 'POST' }, async ctx => 
       waiting: ordered.length,
       member,
       online: w.online,
-      maxOnline: MAX_ONLINE,
-      publicSeats: PUBLIC_SEATS,
+      maxOnline: seats.max,
+      publicSeats: seats.open,
       offerUntil,
       offerSeconds: offerUntil ? Math.ceil((offerUntil - now) / 1000) : 0,
       etaMinutes: offerUntil ? 0 : estimateWait(index + 1, w.leaves, now)

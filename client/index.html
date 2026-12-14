@@ -9,89 +9,267 @@
     />
     <meta
       name="description"
-      content="MineBuild: an original voxel survival game made with Three.js + TypeScript. Build, mine and survive in your browser!"
+      content="Lava Survival: punch trees, build up, fight and outlast the rising lava. A voxel battle game in your browser."
     />
-    <title>MineBuild</title>
+    <title>Lava Survival</title>
     <!-- Boxity SDK: loads beside the game's own code (async: on a slow phone it took 2 s, and held the game's script back all that time). The game starts its engine meanwhile and waits for it (window.__sdkLoad) only before its first SDK call (boxity.init in src/main.ts) -->
     <script>window.__sdkLoad = new Promise(function (done) { window.__sdkLoaded = done })</script>
     <script async src="https://sdk.bloxity.io/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
-    <!-- the boot screen: styled from the first byte (the game's stylesheet comes with its script), nothing unstyled shows -->
+    <!--
+      the loading screen: styled from the first byte (the game's stylesheet comes with its script). It stays
+      from opening the game until the player stands in the lobby (there is no title screen): src/boot.ts
+      while the code starts, then src/ui/enterScreen.ts (finding and joining a lobby, the land coming in; a
+      long jump; Play again after leaving). Built of blocks, like the game (the user, 2026-12-14): a wall of
+      stone, pillars of cobblestone and planks the players built, lava blocks rising with the bar, the logo
+      cut from the same blocks. The block pictures are drawn here, 16 x 16 pixels each (the script below:
+      no files to wait for), shown 2 or 3 times over with hard pixel edges; only transforms and opacity move
+      (the compositor's work, nothing repainted)
+    -->
     <style>
-      /* no scroll bar: the game's (hidden) page under the boot screen still takes room until its stylesheet arrives */
-      html, body { margin: 0; height: 100%; background: #0d1426; overflow: hidden; }
+      /* no scroll bar: the game's (hidden) page under the loading screen still takes room until its stylesheet arrives */
+      html, body { margin: 0; height: 100%; background: #1c1918; overflow: hidden; }
       body:not(.ready) > :not(#boot):not(script) { visibility: hidden !important; }
-      #boot {
-        position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
-        color: #f2f2f2; font-family: 'Pixelify Sans', 'Trebuchet MS', Verdana, sans-serif; user-select: none; overflow: hidden;
-        background: radial-gradient(ellipse at 50% 120%, #f0a15a 0%, #b45a6e 22%, #3b3a78 48%, #141c3a 75%, #0b1022 100%);
-        transition: opacity 0.6s ease;
+      .load {
+        /* one block on screen: a 16-pixel picture 3 times over (2 on a small screen) */
+        --t: 48px;
+        position: fixed; inset: 0; z-index: 1000; overflow: hidden; user-select: none; -webkit-user-select: none;
+        color: #fff; font-family: 'Pixelify Sans', 'Trebuchet MS', Verdana, sans-serif; image-rendering: pixelated;
+        /* the stone wall, dark at the top and the edges, the lava's glow from below */
+        background: radial-gradient(ellipse 75% 65% at 50% 42%, #0000 0, #0000 45%, #000a 100%), linear-gradient(#000b, #0006 45%, #0000 75%, #ff5a0a1f),
+          var(--ld-stone, linear-gradient(#3a3533, #3a3533)) 0 0 / var(--t) var(--t), #3a3533;
+        transition: opacity 0.45s ease;
       }
-      #boot.gone { opacity: 0; pointer-events: none; }
-      #boot .stars { position: absolute; inset: 0; background-image:
-        radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent), radial-gradient(1px 1px at 72% 12%, #fff 50%, transparent),
-        radial-gradient(2px 2px at 34% 30%, #fff8 50%, transparent), radial-gradient(1px 1px at 86% 34%, #fff 50%, transparent),
-        radial-gradient(1px 1px at 52% 8%, #fffc 50%, transparent), radial-gradient(2px 2px at 22% 44%, #fff6 50%, transparent),
-        radial-gradient(1px 1px at 64% 40%, #fff 50%, transparent), radial-gradient(1px 1px at 92% 20%, #fffa 50%, transparent);
-        animation: boot-twinkle 4s ease-in-out infinite alternate; }
-      #boot .hills { position: absolute; left: 0; right: 0; bottom: 0; height: 22vh; background:
-        linear-gradient(#0000, #0000 30%, #1b2a1e 30%) , repeating-linear-gradient(90deg, #22361f 0 48px, #1d301b 48px 96px);
-        clip-path: polygon(0 60%, 8% 60%, 8% 45%, 18% 45%, 18% 55%, 30% 55%, 30% 35%, 40% 35%, 40% 50%, 55% 50%, 55% 40%, 66% 40%, 66% 58%, 78% 58%, 78% 42%, 90% 42%, 90% 52%, 100% 52%, 100% 100%, 0 100%); opacity: 0.9; }
-      #boot .scene { perspective: 600px; height: 120px; display: flex; align-items: center; z-index: 1; }
-      #boot .cube { width: 72px; height: 72px; position: relative; transform-style: preserve-3d; animation: boot-spin 6s linear infinite; }
-      #boot .cube i { position: absolute; inset: 0; image-rendering: pixelated; box-shadow: inset 0 0 0 2px #0002; }
-      #boot .cube .t { transform: rotateX(90deg) translateZ(36px); background:
-        conic-gradient(from 90deg at 25% 25%, #6fbf3f 25%, #5aa833 0 50%, #7ccc48 0 75%, #63b23a 0) 0 0 / 18px 18px; }
-      #boot .cube .s { background:
-        linear-gradient(#5fae38 0 14px, #4a8a2c 14px 20px, #0000 20px), conic-gradient(from 90deg at 25% 25%, #8a5a36 25%, #7a4e2e 0 50%, #95633c 0 75%, #6e4528 0) 0 0 / 18px 18px; }
-      #boot .cube .f { transform: translateZ(36px); }
-      #boot .cube .b { transform: rotateY(180deg) translateZ(36px); }
-      #boot .cube .l { transform: rotateY(-90deg) translateZ(36px); filter: brightness(0.8); }
-      #boot .cube .r { transform: rotateY(90deg) translateZ(36px); filter: brightness(0.9); }
-      #boot h1 { margin: 0; z-index: 1; font-size: clamp(34px, 7vw, 64px); letter-spacing: 4px; color: #e8e8e8;
-        text-shadow: 3px 3px 0 #3c3c3c, 6px 6px 0 #1e1e1e, 0 0 24px #8ab4ff55; }
-      #boot .bar { z-index: 1; width: min(360px, 76vw); height: 14px; background: #1a1a1a; border: 2px solid #000; box-shadow: 0 0 0 2px #6b6b6b; position: relative; overflow: hidden; }
-      #boot .bar > div { height: 100%; width: 4%; background: linear-gradient(#8be06b, #4fa83a 60%, #3d8a2c); transition: width 0.35s ease; }
-      #boot .bar::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #0000, #fff3, #0000); animation: boot-shine 1.4s linear infinite; }
-      #boot .step { z-index: 1; font-size: 15px; color: #d8d8e8; min-height: 18px; text-shadow: 1px 1px 0 #000; }
-      #boot .tip { position: absolute; bottom: 4vh; z-index: 1; font-size: 13px; color: #cfd6c8; text-shadow: 1px 1px 0 #000; padding: 0 16px; text-align: center; }
-      #boot .fail { z-index: 1; max-width: min(460px, 88vw); font-size: 14px; line-height: 1.5; color: #e4e4ee; text-shadow: 1px 1px 0 #000; }
-      #boot .fail ul { margin: 0 0 16px; padding-left: 22px; }
-      #boot .fail button { display: block; margin: 0 auto; font: inherit; font-size: 16px; color: #fff; background: #4fa83a; border: 2px solid #000;
-        box-shadow: inset 0 -3px 0 #2d6e20, 0 0 0 2px #6b6b6b; padding: 8px 30px; cursor: pointer; }
-      @keyframes boot-spin { from { transform: rotateX(-24deg) rotateY(0deg); } to { transform: rotateX(-24deg) rotateY(360deg); } }
-      @keyframes boot-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-      @keyframes boot-twinkle { from { opacity: 0.55; } to { opacity: 1; } }
-      @media (prefers-reduced-motion: reduce) { #boot .cube, #boot .bar::after, #boot .stars { animation: none; } }
+      .load.gone { opacity: 0; pointer-events: none; }
+      /* once the player has been in: under the game's own panels, as the old world-entering screen was */
+      .load.ld-world { z-index: 70; }
+      /* the pillars: whole blocks high (--h), lit from the left, the tallest with a player on top */
+      .load .ld-pillars i { position: absolute; bottom: 0; width: var(--t); height: calc(var(--t) * var(--h));
+        background: var(--ld-cobble, linear-gradient(#77726e, #77726e)) 0 0 / var(--t) var(--t), #77726e;
+        box-shadow: inset calc(var(--t) / -5) 0 0 #0006, inset 2px 0 0 #ffffff1a, 0 0 0 2px #0004; }
+      .load .ld-pillars i.pl { background: var(--ld-plank, linear-gradient(#a8784a, #a8784a)) 0 0 / var(--t) var(--t), #a8784a; }
+      .load .ld-pillars i.w2 { width: calc(var(--t) * 2); }
+      .load .ld-hero { position: absolute; left: 50%; bottom: 100%; width: calc(var(--t) * 0.75); height: calc(var(--t) * 1.75); margin-left: calc(var(--t) * -0.375);
+        background: var(--ld-hero, linear-gradient(#0000, #0000)) 0 0 / 100% 100%; animation: ld-bob 1.6s steps(1) infinite; }
+      /* the lava: blocks of it, rising with the bar (--lv 0..1) over the pillars' feet, flowing by two blocks at a time (seamless) */
+      .load .ld-lava { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--t) * 5); z-index: 1;
+        transform: translateY(calc((1 - var(--lv, 0)) * var(--t) * 3)); transition: transform 0.8s ease; }
+      .load .ld-lava::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 45vh; background: linear-gradient(#ff5a0a00, #ff5a0a2e); pointer-events: none; }
+      .load .ld-flow { position: absolute; left: 0; top: 0; bottom: 0; width: calc(100% + var(--t) * 2); animation: ld-flow 6s linear infinite; will-change: transform;
+        background: var(--ld-lavatop, linear-gradient(#ffd25a, #ffd25a)) 0 0 / var(--t) var(--t) repeat-x, var(--ld-lava, linear-gradient(#e8650c, #e8650c)) 0 0 / var(--t) var(--t), #e8650c;
+        box-shadow: 0 0 calc(var(--t) * 0.6) #ff7a1a88; }
+      /* deeper down, the lava darker */
+      .load .ld-lava::after { content: ''; position: absolute; inset: calc(var(--t) * 0.5) 0 0; background: linear-gradient(#0000, #5a100048 60%, #3a080066); pointer-events: none; }
+      .load .ld-embers i { position: absolute; top: 6px; width: 4px; height: 4px; background: #ffd23f; opacity: 0; animation: ld-ember 3.4s linear infinite; }
+      .load .ld-embers i:nth-child(even) { background: #ff8a1a; width: 6px; height: 6px; animation-duration: 4.6s; }
+      .load .ld-embers i:nth-child(3n) { animation-duration: 2.8s; }
+      .load .ld-main { position: absolute; left: 0; right: 0; top: 0; bottom: 20vh; z-index: 2; padding: 0 16px;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+      /* the logo: LAVA cut from lava blocks, SURVIVAL from cobblestone, each standing out in darker layers below */
+      .load .ld-logo { margin: 0; font-weight: normal; font-size: clamp(40px, 9vw, 96px); line-height: 1.05; letter-spacing: 0.04em; text-align: center; }
+      .load .ld-logo span { display: inline-block; color: transparent; -webkit-background-clip: text; background-clip: text; background-size: 32px 32px; }
+      .load .ld-l { background-image: var(--ld-lava, linear-gradient(#ffcf55, #e8650c)); background-color: #ff9a1c;
+        filter: drop-shadow(0 0.04em 0 #a83c00) drop-shadow(0 0.04em 0 #6e2200) drop-shadow(0 0.04em 0 #3d1000) drop-shadow(0 0.1em 0.12em #000c); }
+      .load .ld-s { background-image: var(--ld-cobble, linear-gradient(#c8c8c8, #8a8a8a)); background-color: #9a9590;
+        filter: drop-shadow(0 0.04em 0 #55504c) drop-shadow(0 0.04em 0 #36322f) drop-shadow(0 0.04em 0 #1c1a19) drop-shadow(0 0.1em 0.12em #000c); }
+      .load .ld-tag { margin: 4px 0 12px; color: #ffff55; font-size: clamp(14px, 1.8vw, 20px); text-shadow: 2px 2px 0 #3f3f15; text-align: center; }
+      /* the bar: a sunken slot filling with lava blocks */
+      .load .ld-bar { position: relative; width: min(440px, 82vw); height: 20px; overflow: hidden; background: #1b1918; border: 2px solid #000;
+        box-shadow: inset 2px 2px 0 #0009, inset -2px -2px 0 #ffffff14, 0 0 0 2px #77726e, 0 0 0 4px #000; }
+      .load .ld-bar > div { height: 100%; width: 0; transition: width 0.3s ease;
+        background: linear-gradient(#fff5 0 3px, #0000 3px 16px, #0004 16px), repeating-linear-gradient(90deg, #0000 0 18px, #0005 18px 20px),
+          var(--ld-lava, linear-gradient(#ffb23a, #e2600c)) 0 0 / 32px 32px, #e8650c; }
+      .load .ld-bar::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #0000, #fff3, #0000); animation: ld-shine 1.4s linear infinite; }
+      .load .ld-info { width: min(448px, 84vw); margin-top: -4px; display: flex; justify-content: space-between; gap: 12px; font-size: 15px; text-shadow: 2px 2px 0 #3f3f3f; }
+      .load .ld-pct { color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
+      .load.bad .ld-step { color: #ff5555; text-shadow: 2px 2px 0 #3f1515; }
+      /* out of a match: why, and Play again (no bar) */
+      .load.idle .ld-bar, .load.idle .ld-pct { visibility: hidden; }
+      .load.idle .ld-info { justify-content: center; font-size: 17px; text-align: center; }
+      .load .ld-act:empty { display: none; }
+      .load .ld-act .button { min-width: 220px; }
+      .load .ld-tip { position: absolute; left: 50%; bottom: calc(3vh + env(safe-area-inset-bottom, 0px)); z-index: 3; transform: translateX(-50%);
+        box-sizing: border-box; max-width: 92vw; width: max-content; padding: 6px 14px; background: #000000b8; border: 2px solid #000; box-shadow: inset 0 0 0 2px #ffffff14;
+        font-size: 14px; text-align: center; text-shadow: 2px 2px 0 #3f3f3f; }
+      .load .ld-tip:empty { display: none; }
+      .load .ld-tip b { color: #ffff55; font-weight: normal; text-shadow: 2px 2px 0 #3f3f15; }
+      .load .fail { max-width: min(460px, 88vw); padding: 12px 16px; background: #000000b8; border: 2px solid #000; font-size: 14px; line-height: 1.5; text-shadow: 2px 2px 0 #3f3f3f; }
+      .load .fail ul { margin: 0 0 14px; padding-left: 22px; }
+      .load .fail button { display: block; margin: 0 auto; font: inherit; font-size: 16px; color: #fff; background: #727272; border: 2px solid #000;
+        box-shadow: inset 2px 2px 0 #a8a8a8, inset -2px -2px 0 #4a4a4a; padding: 8px 30px; cursor: pointer; text-shadow: 2px 2px 0 #3f3f3f; }
+      @keyframes ld-flow { to { transform: translateX(calc(var(--t) * -2)); } }
+      @keyframes ld-ember { 0% { opacity: 0; transform: translate(0, 0); } 12% { opacity: 1; } 100% { opacity: 0; transform: translate(14px, -24vh); } }
+      @keyframes ld-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+      @keyframes ld-bob { 50% { transform: translateY(calc(var(--t) / -16)); } }
+      @media (prefers-reduced-motion: reduce) { .load .ld-flow, .load .ld-bar::after, .load .ld-hero { animation: none; } .load .ld-embers { display: none; } }
+      /* a small screen: smaller blocks */
+      @media (max-width: 720px), (max-height: 560px) { .load { --t: 32px; } }
+      /* a phone held sideways: little room up and down */
+      @media (max-height: 440px) {
+        .load .ld-lava { height: calc(var(--t) * 4); transform: translateY(calc((1 - var(--lv, 0)) * var(--t) * 2.5)); }
+        .load .ld-main { bottom: 16vh; gap: 8px; }
+        .load .ld-logo { font-size: clamp(30px, 6.4vw, 56px); }
+        .load .ld-logo span { background-size: 16px 16px; }
+        .load .ld-tag { margin: 0 0 4px; font-size: 13px; }
+        .load .ld-info { font-size: 13px; }
+        .load .ld-tip { font-size: 12px; padding: 4px 10px; }
+      }
     </style>
   </head>
   <body>
-    <div id="boot" aria-live="polite">
-      <div class="stars"></div>
-      <div class="hills"></div>
-      <div class="scene"><div class="cube"><i class="t"></i><i class="s f"></i><i class="s b"></i><i class="s l"></i><i class="s r"></i></div></div>
-      <h1>MINEBUILD</h1>
-      <div class="bar"><div></div></div>
-      <div class="step">Loading...</div>
-      <div class="tip"></div>
+    <div id="boot" class="load" aria-live="polite">
+      <div class="ld-pillars">
+        <i style="left: 3%; --h: 5"></i><i class="pl" style="left: calc(3% + var(--t)); --h: 3"></i><i style="left: 21%; --h: 2"></i>
+        <i class="pl" style="right: 22%; --h: 3"></i><i style="right: 10%; --h: 7"><b class="ld-hero"></b></i><i class="pl" style="right: calc(10% - var(--t)); --h: 4"></i>
+      </div>
+      <div class="ld-lava">
+        <div class="ld-flow"></div>
+        <div class="ld-embers">
+          <i style="left: 5%; animation-delay: -0.3s"></i><i style="left: 12%; animation-delay: -2.1s"></i><i style="left: 22%; animation-delay: -1.2s"></i>
+          <i style="left: 35%; animation-delay: -3s"></i><i style="left: 47%; animation-delay: -0.8s"></i><i style="left: 58%; animation-delay: -2.6s"></i>
+          <i style="left: 66%; animation-delay: -1.6s"></i><i style="left: 76%; animation-delay: -0.1s"></i><i style="left: 88%; animation-delay: -2.4s"></i>
+          <i style="left: 95%; animation-delay: -1s"></i>
+        </div>
+      </div>
+      <div class="ld-main">
+        <h1 class="ld-logo"><span class="ld-l">LAVA</span> <span class="ld-s">SURVIVAL</span></h1>
+        <div class="ld-tag">The floor is lava. Literally.</div>
+        <div class="ld-bar"><div></div></div>
+        <div class="ld-info"><span class="ld-step">Loading the game...</span><span class="ld-pct"></span></div>
+        <div class="ld-act"></div>
+      </div>
+      <div class="ld-tip"></div>
     </div>
     <script>
-      // a tip while it loads, and the bar creeping on until the game takes it over (src/boot.ts)
+      // the screen's blocks: 16 x 16 pixel pictures drawn once (a few hundred bytes each), handed to the
+      // styles above as --ld-stone, --ld-cobble, --ld-plank, --ld-lava, --ld-lavatop and --ld-hero (12 x 28,
+      // the player on the pillar). Without a canvas the styles' plain colours stand in. Plain old
+      // JavaScript on purpose: it has to run in any browser.
       ;(function () {
-        var tips = [
-          'Tip: a townsperson takes the work of a workstation near them',
-          'Tip: jade buys almost anything in a village',
-          'Tip: torches keep monsters from spawning near you',
-          'Tip: sneak at an edge and you will not fall off',
-          'Tip: a gilded apple and a splash of Frailty can cure a hollow townsperson',
-          'Tip: sleep in a bed to skip the night and set your respawn point',
-          'Tip: an Ember Gate leads to the Cinderlands',
-          'Tip: beware the banner on a marauder\'s back',
-          'Tip: a thunderstorm is dark enough for monsters, even by day'
-        ]
         var b = document.getElementById('boot')
-        b.querySelector('.tip').textContent = tips[Math.floor(Math.random() * tips.length)]
-        var bar = b.querySelector('.bar > div'), w = 4
-        window.__bootTimer = setInterval(function () { w += (70 - w) * 0.06; bar.style.width = w.toFixed(1) + '%' }, 120)
+        var hash = function (x, y, s) {
+          var n = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453
+          return n - Math.floor(n)
+        }
+        var draw = function (name, w, h, at) {
+          try {
+            var c = document.createElement('canvas')
+            c.width = w
+            c.height = h
+            var g = c.getContext('2d')
+            if (!g) return
+            var img = g.createImageData(w, h)
+            for (var y = 0; y < h; y++)
+              for (var x = 0; x < w; x++) {
+                var p = at(x, y)
+                if (!p) continue
+                var i = (y * w + x) * 4
+                img.data[i] = p[0]
+                img.data[i + 1] = p[1]
+                img.data[i + 2] = p[2]
+                img.data[i + 3] = 255
+              }
+            g.putImageData(img, 0, 0)
+            b.style.setProperty('--ld-' + name, 'url(' + c.toDataURL() + ')')
+          } catch (e) {}
+        }
+        var tone = function (rgb, v) { return [rgb[0] * v, rgb[1] * v, rgb[2] * v] }
+        // stone: grainy grey, a few darker flecks two pixels across and lighter specks
+        draw('stone', 16, 16, function (x, y) {
+          var f = hash(x >> 1, y >> 1, 2)
+          return tone([100, 95, 92], 0.86 + hash(x, y, 1) * 0.14 - (f > 0.9 ? 0.12 : 0) + (f < 0.06 ? 0.08 : 0))
+        })
+        // cobblestone: rounded stones (the nearest of a few points, wrapping round the edges), dark mortar between
+        var pts = [[3, 3], [11, 2], [7, 8], [1, 11], [13, 9], [9, 14], [15, 15]]
+        draw('cobble', 16, 16, function (x, y) {
+          var d1 = 99, d2 = 99, k = 0
+          for (var n = 0; n < pts.length; n++) {
+            var dx = Math.abs(x + 0.5 - pts[n][0]), dy = Math.abs(y + 0.5 - pts[n][1])
+            dx = Math.min(dx, 16 - dx)
+            dy = Math.min(dy, 16 - dy)
+            var d = Math.sqrt(dx * dx + dy * dy)
+            if (d < d1) { d2 = d1; d1 = d; k = n } else if (d < d2) d2 = d
+          }
+          if (d2 - d1 < 1) return tone([62, 58, 56], 0.9 + hash(x, y, 3) * 0.15)
+          return tone([136, 131, 127], 0.82 + hash(k, 0, 4) * 0.22 + hash(x, y, 5) * 0.08 + (d1 < 1.6 ? 0.08 : 0))
+        })
+        // planks: four boards, their ends staggered, the grain along them
+        draw('plank', 16, 16, function (x, y) {
+          var row = y >> 2
+          if ((y & 3) === 3) return [92, 64, 38]
+          if (((x + row * 6) & 15) === 0) return [110, 76, 46]
+          return tone([182, 134, 84], 0.86 + hash(x >> 2, y, 6 + row) * 0.12 + hash(x, y, 7) * 0.06)
+        })
+        // lava: soft blobs (a 4 x 4 grid of values, wrapping round, smoothed) in bands of molten colours
+        var grid = []
+        for (var n = 0; n < 16; n++) grid.push(hash(n & 3, n >> 2, 9))
+        var blob = function (x, y) {
+          var fx = x / 4, fy = y / 4, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0
+          tx = tx * tx * (3 - 2 * tx)
+          ty = ty * ty * (3 - 2 * ty)
+          var a = grid[(y0 & 3) * 4 + (x0 & 3)], c1 = grid[(y0 & 3) * 4 + ((x0 + 1) & 3)]
+          var c2 = grid[((y0 + 1) & 3) * 4 + (x0 & 3)], c3 = grid[((y0 + 1) & 3) * 4 + ((x0 + 1) & 3)]
+          return a + (c1 - a) * tx + (c2 - a) * ty + (a - c1 - c2 + c3) * tx * ty
+        }
+        var molten = function (v) { return v > 0.72 ? [255, 228, 96] : v > 0.52 ? [255, 166, 34] : v > 0.33 ? [234, 100, 14] : [178, 52, 8] }
+        draw('lava', 16, 16, function (x, y) { return molten(blob(x, y) * 0.78 + hash(x, y, 8) * 0.22) })
+        // the lava's top row of blocks: the same, with a bright uneven crest
+        draw('lavatop', 16, 16, function (x, y) {
+          var crest = 2 + Math.round(hash(x >> 1, 0, 10) * 2)
+          if (y < crest) return y === crest - 1 ? [255, 214, 80] : [255, 244, 168]
+          return molten(blob(x, y) * 0.78 + hash(x, y, 8) * 0.22 + (y < 6 ? 0.15 : 0))
+        })
+        // the player: hair, face, a rust-red shirt with bare arms, dark trousers and boots
+        draw('hero', 12, 28, function (x, y) {
+          var skin = [217, 160, 116], hair = [59, 38, 24], shirt = [184, 70, 42], legs = [58, 61, 74]
+          if (y < 8) {
+            if (x < 2 || x > 9) return null
+            if (y < 2 || (y < 4 && (x === 2 || x === 9))) return hair
+            if (y === 4 && (x === 4 || x === 7)) return [40, 40, 56]
+            if (y === 4 && (x === 3 || x === 6)) return [240, 240, 240]
+            if (y === 6 && (x === 5 || x === 6)) return [168, 110, 80]
+            return skin
+          }
+          if (y < 20) {
+            if (x < 2 || x > 9) return y < 12 ? tone(shirt, 0.85) : tone(skin, 0.92)
+            if (y >= 18) return [70, 46, 30]
+            return tone(shirt, 0.94 + hash(x, y, 11) * 0.1)
+          }
+          if (x < 2 || x > 9) return null
+          if (y >= 26) return [34, 32, 32]
+          return x === 5 || x === 6 ? tone(legs, 0.8) : legs
+        })
+      })()
+    </script>
+    <script>
+      // a tip while it loads, and the bar creeping on until the game takes it over (src/boot.ts, then
+      // src/ui/enterScreen.ts, which uses these tips too)
+      ;(function () {
+        var tips = (window.__tips = [
+          'Punch a tree for wood, then build up before the lava rises',
+          'PvP starts at 2:00: craft a sword and some armour before then',
+          'Quick Craft turns logs into planks, sticks and tools in one tap',
+          'The leader carries a bounty: take them out for +3 points',
+          'Double points for 45 seconds from 5:00',
+          'Stand in the gold square in the hot zone: +1 every 3 seconds',
+          'The red zone closes in from 3:00: keep inside the safe zone',
+          'Whoever falls drops everything they carry: grab it',
+          'Loot chests hold armour, food and better tools',
+          'Last player standing wins +5 points',
+          'Waiting for a round? Build in the lobby\'s build zone'
+        ])
+        var b = document.getElementById('boot')
+        var tip = b.querySelector('.ld-tip')
+        tip.innerHTML = '<b>Tip:</b> '
+        tip.appendChild(document.createTextNode(tips[Math.floor(Math.random() * tips.length)]))
+        var bar = b.querySelector('.ld-bar > div'), pct = b.querySelector('.ld-pct'), w = 3
+        var show = function () {
+          bar.style.width = w.toFixed(1) + '%'
+          pct.textContent = Math.floor(w) + '%'
+          b.style.setProperty('--lv', (w / 100).toFixed(3))
+          b.setAttribute('data-pct', w.toFixed(1))
+        }
+        show()
+        window.__bootTimer = setInterval(function () { w += (26 - w) * 0.06; show() }, 120)
         // the game cannot start: say why and what to try, instead of a bar that never fills (src/boot.ts
         // calls it when 3D graphics fail; below, a browser too old to read the game's code). Plain old
         // JavaScript on purpose: it has to run in any browser.
@@ -99,9 +277,9 @@
           if (b.getAttribute('data-failed')) return
           b.setAttribute('data-failed', '1')
           clearInterval(window.__bootTimer)
-          var gone = [b.querySelector('.bar'), b.querySelector('.tip')]
+          var gone = [b.querySelector('.ld-bar'), b.querySelector('.ld-pct'), tip]
           for (var i = 0; i < gone.length; i++) if (gone[i]) gone[i].parentNode.removeChild(gone[i])
-          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run MineBuild.'
+          b.querySelector('.ld-step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run Lava Survival.'
           var help = why === 'webgl'
             ? ['Turn on hardware acceleration in the browser settings', 'Update the browser (Chrome, Edge, Safari or Firefox)', 'Close other tabs and apps, then reload', 'Or try another browser or device']
             : ['Update the browser to its newest version', 'Or open the game in Chrome, Edge, Safari or Firefox', 'On a phone or tablet: update the system (iOS 15 or newer, a recent Android)']
@@ -109,7 +287,7 @@
           box.className = 'fail'
           box.innerHTML = '<ul><li>' + help.join('</li><li>') + '</li></ul><button type="button">Reload</button>'
           box.querySelector('button').onclick = function () { location.reload() }
-          b.appendChild(box)
+          b.querySelector('.ld-main').appendChild(box)
         }
         // no modules at all: none of the game can run
         if (!('noModule' in document.createElement('script'))) window.__bootFail('old')
@@ -124,8 +302,8 @@
     <script type="module" src="./src/main.ts"></script>
     <div class="menu start">
       <div class="title-logo">
-        <h1 class="logo" data-text="MINEBUILD">MINEBUILD</h1>
-        <div class="tagline">Villages, trading &amp; raids!</div>
+        <h1 class="logo lava" data-text="LAVA SURVIVAL">LAVA SURVIVAL</h1>
+        <div class="tagline lava">The floor is lava. Literally.</div>
       </div>
       <div id="player-badge" class="player-badge hidden">
         <img id="player-pfp" class="player-pfp" alt="" />
@@ -147,7 +325,7 @@
       </div>
       <button id="exit" class="button">Exit</button>
       <div id="online-count" class="online-count hidden"><i></i><span></span></div>
-      <div class="menu-foot"><span>Update 10: Villages &amp; Raids</span><span>An original voxel survival game</span></div>
+      <div class="menu-foot"><span>Season 1: Rising Lava</span><span>Build up. Fight. Survive.</span></div>
     </div>
 
     <div class="features hidden" role="dialog" aria-modal="true" aria-labelledby="guide-title">
