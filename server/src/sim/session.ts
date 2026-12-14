@@ -84,6 +84,8 @@ import {
   shieldWear,
   strengthOf,
   traceArrow,
+  THROW_GRAVITY,
+  THROW_SPEED,
   type ArrowPath
 } from './combat.ts'
 import { MobSim, MobType, weaponDamage, type Mob, type MobTypeId, type SimPlayer, type SimWorld } from './mobs.ts'
@@ -128,6 +130,26 @@ const PVP_REACH = 5.5
  */
 const PVP_DAMAGE = BALANCE.combat.pvpDamage
 const PVP_MOST = 19
+/**
+ * Arrows at players (the user, 2026-12-14: a shot at someone a little way off should land). The shooter
+ * aims at where they see the others: drawn a little in the past (network/interp.ts), and the shot takes
+ * the trip to the server. So the arrow is traced against where the others stood then (the browser says
+ * how long ago: the shot's `lag`, at most ARROW_REWIND), from each player's trail of the last ticks, each
+ * walking on as the arrow flies the way they were going then (so leading someone who runs works).
+ */
+const ARROW_REWIND = 0.35
+/** each player's trail: this many ticks (a second at 10 a second) */
+const TRAIL = 10
+/** a player is this wide to an arrow (0.6 to everything else: a little forgiving) */
+const ARROW_BODY = 0.8
+/** a player seen going faster than this (blocks a second) was moved, not walking: traced standing */
+const ARROW_FASTEST = 12
+/**
+ * the arrow lands if, while it flew, the one it was aimed at went no further than this to a side of its
+ * way (stepping out of it), or this far along it (toward the shooter or away: still in its way)
+ */
+const ARROW_SIDE_SLACK = 0.8
+const ARROW_ALONG_SLACK = 3
 /** Creative blows hurt nobody; one lands on a player at most this often (s: their hurt cooldown, as in Survival) */
 const TAP_EVERY = 0.5
 /** written signs a world keeps at most (each is a few dozen bytes in the room state and the save) */
@@ -430,13 +452,31 @@ export class GameSession {
   canBeHit: (playerId: string) => boolean = () => true
   /** the players an arrow may hit (their boxes go to the trace with ids -2, -3...), reused per shot */
   private arrowTargets: SimPlayer[] = []
-  private targetBoxes: { id: number; x: number; y: number; z: number; w: number; h: number }[] = []
-  /** arrows flying at players: the blow lands when the arrow arrives (if they are still about there) */
-  private playerShots: { at: number; target: string; by: string; damage: number; x: number; z: number; fromX: number; fromZ: number; fire: boolean }[] = []
+  private targetBoxes: { id: number; x: number; y: number; z: number; w: number; h: number; vx?: number; vz?: number }[] = []
+  private readonly seenBefore = { x: 0, y: 0, z: 0 }
+  /** arrows flying at players: the blow lands when the arrow arrives (if they are still in its way) */
+  private playerShots: {
+    at: number
+    target: string
+    by: string
+    damage: number
+    x: number
+    z: number
+    ux: number
+    uz: number
+    back: number
+    fromX: number
+    fromZ: number
+    fire: boolean
+  }[] = []
+  /** where each player stood at the last ticks (arrows are traced against where the shooter saw them) */
+  private trails = new Map<string, { t: Float64Array; x: Float64Array; y: Float64Array; z: Float64Array; head: number; n: number }>()
+  private readonly seenAt = { x: 0, y: 0, z: 0 }
 
   tick(dt: number, players: SimPlayer[]) {
     this.time += dt
     this.players = players
+    this.keepTrails(players)
     // a thunderstorm is dark enough for monsters out of doors (and townsfolk go in); rain puts out the undead
     const seed = this.world.seed
     if (seed !== undefined) weatherAt(seed, this.time, this.weather)
@@ -457,6 +497,7 @@ export class GameSession {
       this.growCrops(this.cropTimer)
       this.cropTimer = 0
       this.pruneAllEffects()
+      this.pruneTrails()
       this.brewAll()
       this.omens()
       this.shrines()
@@ -2021,7 +2062,63 @@ export class GameSession {
    * Shoot the held bow along (dx, dy, dz) at `power` (0..1, from how long it was drawn): one arrow
    * is used (the off hand's first), the bow wears 1. The server traces the flight at once.
    */
-  shoot(p: SimPlayer, dx: number, dy: number, dz: number, power: number, inv: Inventory) {
+  /** each player's place this tick, on their trail (nothing allocated after a player's first tick) */
+  private keepTrails(players: SimPlayer[]) {
+    for (const q of players) {
+      let tr = this.trails.get(q.id)
+      if (!tr) {
+        tr = { t: new Float64Array(TRAIL), x: new Float64Array(TRAIL), y: new Float64Array(TRAIL), z: new Float64Array(TRAIL), head: -1, n: 0 }
+        this.trails.set(q.id, tr)
+      }
+      const h = (tr.head + 1) % TRAIL
+      tr.t[h] = this.time
+      tr.x[h] = q.x
+      tr.y[h] = q.y
+      tr.z[h] = q.z
+      tr.head = h
+      if (tr.n < TRAIL) tr.n++
+    }
+  }
+
+  /** the trails of players who left (once a second) */
+  private pruneTrails() {
+    if (this.trails.size <= this.players.length) return
+    for (const id of this.trails.keys()) if (!this.players.some(q => q.id === id)) this.trails.delete(id)
+  }
+
+  /** where a player stood at world time `at` (between two ticks of the trail; its ends beyond), into `out` */
+  private standingAt(q: SimPlayer, at: number, out: { x: number; y: number; z: number }) {
+    out.x = q.x
+    out.y = q.y
+    out.z = q.z
+    const tr = this.trails.get(q.id)
+    if (!tr || tr.n === 0 || at >= tr.t[tr.head]) return out
+    // newest to oldest: the first tick at or before `at`, and the one after it
+    let after = tr.head
+    for (let k = 0; k < tr.n; k++) {
+      const i = (tr.head - k + TRAIL) % TRAIL
+      if (tr.t[i] <= at) {
+        const span = tr.t[after] - tr.t[i]
+        const f = span > 1e-6 ? (at - tr.t[i]) / span : 0
+        out.x = tr.x[i] + (tr.x[after] - tr.x[i]) * f
+        out.y = tr.y[i] + (tr.y[after] - tr.y[i]) * f
+        out.z = tr.z[i] + (tr.z[after] - tr.z[i]) * f
+        return out
+      }
+      after = i
+    }
+    // older than the trail: its oldest
+    out.x = tr.x[after]
+    out.y = tr.y[after]
+    out.z = tr.z[after]
+    return out
+  }
+
+  /**
+   * let go of a drawn bow along (dx, dy, dz); `lag`: how long ago (seconds) the shooter saw the others
+   * where they aimed (the browser's word, at most ARROW_REWIND)
+   */
+  shoot(p: SimPlayer, dx: number, dy: number, dz: number, power: number, inv: Inventory, lag = 0) {
     if (p.dead || ![dx, dy, dz, power].every(Number.isFinite)) return false
     if (ITEM_REGISTRY.get(inv.held?.id ?? '')?.use !== 'bow') return false
     const len = Math.hypot(dx, dy, dz)
@@ -2053,13 +2150,34 @@ export class GameSession {
     const fx = p.x + ux * 0.4
     const fy = p.y - 0.1 + uy * 0.4
     const fz = p.z + uz * 0.4
-    const path = traceArrow(fx, fy, fz, ux, uy, uz, power, (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.arrowBoxes(p), this.arrowPath)
+    // (the others where the shooter saw them: the messages' way and the browser's drawing in the past)
+    const back = Number.isFinite(lag) ? Math.max(0, Math.min(ARROW_REWIND, lag)) : 0
+    const path = traceArrow(fx, fy, fz, ux, uy, uz, power, (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.arrowBoxes(p, this.time - back), this.arrowPath)
     const damage = arrowDamage(power, this.random) * longshotFactor(longshot)
     // survival multiplayer: it flies into another player (it lands when it gets there)
     if (path.mobId <= -2) {
       const target = this.arrowTargets[-path.mobId - 2]
+      // where the trace met them: where the shooter saw them, walked on for the arrow's flight
+      const box = this.targetBoxes.find(b => b.id === path.mobId)!
+      const metX = box.x + (box.vx ?? 0) * path.t
+      const metZ = box.z + (box.vz ?? 0) * path.t
+      // its way over the ground (straight down: none)
+      const flat = Math.hypot(ux, uz)
       if (this.playerShots.length >= 64) this.playerShots.shift()
-      this.playerShots.push({ at: this.time + path.t, target: target.id, by: p.id, damage: Math.min(PVP_MOST, damage * PVP_DAMAGE), x: target.x, z: target.z, fromX: p.x, fromZ: p.z, fire: kindle })
+      this.playerShots.push({
+        at: this.time + path.t,
+        target: target.id,
+        by: p.id,
+        damage: Math.min(PVP_MOST, damage * PVP_DAMAGE),
+        x: metX,
+        z: metZ,
+        ux: flat > 0.2 ? ux / flat : 0,
+        uz: flat > 0.2 ? uz / flat : 0,
+        back,
+        fromX: p.x,
+        fromZ: p.z,
+        fire: kindle
+      })
       this.sim.shoot(p, fx, fy, fz, { ...path, hit: 'player', mobId: -1 }, 0, { keep: true })
       return true
     }
@@ -2079,9 +2197,10 @@ export class GameSession {
 
   /**
    * What a player's arrow may hit: the creatures, and in a survival world the other players who can be
-   * hurt now (alive, not hidden, not creative, not spawn-guarded), each a 0.6 x 1.8 box at their feet
+   * hurt now (alive, not hidden, not creative, not spawn-guarded), each an ARROW_BODY x 1.8 box at their
+   * feet where they stood at world time `at` (where the shooter saw them), walking on the way they were going
    */
-  private arrowBoxes(shooter: SimPlayer) {
+  private arrowBoxes(shooter: SimPlayer, at: number) {
     const boxes = this.targetBoxes
     boxes.length = 0
     for (const b of this.sim.boxes()) boxes.push(b)
@@ -2089,21 +2208,38 @@ export class GameSession {
     if (this.creative || shooter.creative) return boxes
     for (const q of this.players) {
       if (q.id === shooter.id || q.dead || q.hidden || q.creative || !this.pvpOpen(q.id)) continue
-      boxes.push({ id: -2 - this.arrowTargets.length, x: q.x, y: q.y - EYE_HEIGHT, z: q.z, w: 0.6, h: 1.8 })
+      // where the shooter saw them, and the way they were going then (over the last tick)
+      const s = this.standingAt(q, at, this.seenAt)
+      const p = this.standingAt(q, at - 0.1, this.seenBefore)
+      let vx = (s.x - p.x) / 0.1
+      let vz = (s.z - p.z) / 0.1
+      if (vx * vx + vz * vz > ARROW_FASTEST * ARROW_FASTEST) vx = vz = 0
+      boxes.push({ id: -2 - this.arrowTargets.length, x: s.x, y: s.y - EYE_HEIGHT, z: s.z, w: ARROW_BODY, h: 1.8, vx, vz })
       this.arrowTargets.push(q)
     }
     return boxes
   }
 
-  /** arrows that reached a player: the blow (a shield, armour and Ward as for any arrow), a flaming one sets them alight */
+  /**
+   * arrows that reached a player: the blow (a shield, armour and Ward as for any arrow), a flaming one sets
+   * them alight. Only if they really went where the arrow met them (the trace had them keep on the way they
+   * were going): seen as the shooter saw them, no further than ARROW_SIDE_SLACK to a side of the arrow's
+   * way from there, ARROW_ALONG_SLACK along it
+   */
   private landPlayerShots() {
     for (let i = this.playerShots.length - 1; i >= 0; i--) {
       const s = this.playerShots[i]
       if (this.time < s.at) continue
       this.playerShots.splice(i, 1)
       const q = this.players.find(o => o.id === s.target)
-      // it flew for a while: they must still be about where it was aimed, alive and open to a hit
-      if (!q || q.dead || Math.abs(q.x - s.x) > 1.5 || Math.abs(q.z - s.z) > 1.5 || !this.pvpOpen(q.id)) continue
+      // it flew for a while: they must still be in its way, alive and open to a hit
+      if (!q || q.dead || !this.pvpOpen(q.id)) continue
+      const now = this.standingAt(q, s.at - s.back, this.seenAt)
+      const ox = now.x - s.x
+      const oz = now.z - s.z
+      const side = s.ux === 0 && s.uz === 0 ? Math.hypot(ox, oz) : Math.abs(ox * s.uz - oz * s.ux)
+      const along = Math.abs(ox * s.ux + oz * s.uz)
+      if (side > ARROW_SIDE_SLACK || along > ARROW_ALONG_SLACK) continue
       this.defend(q.id, s.damage, s.fromX, s.fromZ, 'arrow')
       if (s.fire) {
         const inv = this.inventories(q.id)
@@ -2323,7 +2459,7 @@ export class GameSession {
 
   /** a thrown egg flies, breaks where it lands and now and then a chick (or four) comes out (sim.hatch) */
   private eggAt(fx: number, fy: number, fz: number, ux: number, uy: number, uz: number) {
-    const path = traceArrow(fx, fy, fz, ux, uy, uz, 0.42, (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.sim.boxes(), this.arrowPath)
+    const path = traceArrow(fx, fy, fz, ux, uy, uz, 0.42, (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.sim.boxes(), this.arrowPath, THROW_SPEED, THROW_GRAVITY)
     this.events.onSplash?.(fx, fy, fz, path.x, path.y, path.z, path.t, '#f2e8d2')
     this.sim.hatch(path.x - ux * 0.3, path.y, path.z - uz * 0.3)
   }
@@ -2331,7 +2467,7 @@ export class GameSession {
   /** a splash potion flies from (fx, fy, fz) along (ux, uy, uz) and bursts where it lands (a player's throw, a launcher's) */
   private splashAt(fx: number, fy: number, fz: number, ux: number, uy: number, uz: number, def: NonNullable<ReturnType<typeof ITEM_REGISTRY.get>>, by: string) {
     if (!def.effects) return
-    const path = traceArrow(fx, fy, fz, ux, uy, uz, 0.42, (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.sim.boxes(), this.arrowPath)
+    const path = traceArrow(fx, fy, fz, ux, uy, uz, 0.42, (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.sim.boxes(), this.arrowPath, THROW_SPEED, THROW_GRAVITY)
     const color = EFFECT_REGISTRY.get(def.effects[0].id)?.color ?? '#ffffff'
     this.events.onSplash?.(fx, fy, fz, path.x, path.y, path.z, path.t, color)
     const R = 4

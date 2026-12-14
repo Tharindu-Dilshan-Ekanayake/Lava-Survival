@@ -66,18 +66,32 @@ export const bowPower = (seconds: number) => {
   const t = Math.max(0, Math.min(1, seconds))
   return Math.min(1, (t * t + 2 * t) / 3)
 }
-/** arrow speed at full draw (blocks per second), gravity, drag per 1/60 s */
-export const ARROW_SPEED = 55
-export const ARROW_GRAVITY = 20
+/**
+ * an arrow's speed at full draw (blocks per second), its gravity, drag per 1/60 s. Flatter and faster than
+ * Java's 55 and 20 (the user, 2026-12-14: a shot at someone a little way off should land): over 20 blocks
+ * it drops 0.4 of a block (was 1.4), over 30 blocks 0.9 (was 3.3), and gets there in 0.4 s (was 0.6), so
+ * aiming at the body hits it. A bow's arrows and a launcher's fly so.
+ */
+export const ARROW_SPEED = 80
+export const ARROW_GRAVITY = 12
 export const ARROW_DRAG = 0.996
+/** a thrown egg or splash potion (at its own power) flies as arrows once did */
+export const THROW_SPEED = 55
+export const THROW_GRAVITY = 20
 /** an arrow hits for its speed: 6 at full draw (plus up to 3 more, a critical shot) */
 export const arrowDamage = (power: number, random: () => number) => Math.ceil(power * 6) + (power >= 1 ? Math.floor(random() * 4) : 0)
+
+/** the most an arrow moves between two looks for what it hits (blocks) */
+const TRACE_STRIDE = 0.25
 
 export type ArrowPath = { hit: 'block' | 'mob' | 'none'; x: number; y: number; z: number; t: number; mobId: number }
 /**
  * Trace an arrow from (x, y, z) along the unit direction (dx, dy, dz) at `power`: steps of 1/60 s
- * with gravity and drag, up to 3 s. Stops in a solid block or in a mob's box. Runs once per shot
- * (never per frame), on the server.
+ * with gravity and drag, up to 3 s. Stops in a solid block or in a mob's box (one walking on as it flies,
+ * vx vz blocks a second: a player, as the shooter saw them moving), looked for every
+ * TRACE_STRIDE along the way (a step at full draw is 1.3 blocks: more than a body is deep, or a wall).
+ * Runs once per shot (never per frame), on the server. A thrown thing passes its own speed and
+ * gravity (THROW_*).
  */
 export const traceArrow = (
   x: number,
@@ -88,31 +102,52 @@ export const traceArrow = (
   dz: number,
   power: number,
   solidAt: (x: number, y: number, z: number) => boolean,
-  mobs: Iterable<{ id: number; x: number; y: number; z: number; w: number; h: number }>,
-  out: ArrowPath
+  mobs: Iterable<{ id: number; x: number; y: number; z: number; w: number; h: number; vx?: number; vz?: number }>,
+  out: ArrowPath,
+  speed = ARROW_SPEED,
+  gravity = ARROW_GRAVITY
 ) => {
-  let vx = dx * ARROW_SPEED * power
-  let vy = dy * ARROW_SPEED * power
-  let vz = dz * ARROW_SPEED * power
+  let vx = dx * speed * power
+  let vy = dy * speed * power
+  let vz = dz * speed * power
   const step = 1 / 60
   const list = [...mobs]
   for (let i = 1; i <= 180; i++) {
-    x += vx * step
-    y += vy * step
-    z += vz * step
-    vy -= ARROW_GRAVITY * step
+    const sx = vx * step
+    const sy = vy * step
+    const sz = vz * step
+    // looked for at points no further apart than TRACE_STRIDE along this step
+    const parts = Math.max(1, Math.ceil(Math.hypot(sx, sy, sz) / TRACE_STRIDE))
+    for (let k = 1; k <= parts; k++) {
+      const f = k / parts
+      const px = x + sx * f
+      const py = y + sy * f
+      const pz = z + sz * f
+      const t = (i - 1 + f) * step
+      for (const m of list)
+        if (
+          Math.abs(px - m.x - (m.vx ?? 0) * t) <= m.w / 2 + 0.15 &&
+          Math.abs(pz - m.z - (m.vz ?? 0) * t) <= m.w / 2 + 0.15 &&
+          py >= m.y - 0.1 &&
+          py <= m.y + m.h + 0.1
+        ) {
+          Object.assign(out, { hit: 'mob', x: px, y: py, z: pz, t, mobId: m.id })
+          return out
+        }
+      if (solidAt(Math.floor(px), Math.floor(py), Math.floor(pz))) {
+        // (it sticks out of the face: half a look back)
+        const back = 0.5 / parts
+        Object.assign(out, { hit: 'block', x: px - sx * back, y: py - sy * back, z: pz - sz * back, t, mobId: -1 })
+        return out
+      }
+    }
+    x += sx
+    y += sy
+    z += sz
+    vy -= gravity * step
     vx *= ARROW_DRAG
     vy *= ARROW_DRAG
     vz *= ARROW_DRAG
-    for (const m of list)
-      if (Math.abs(x - m.x) <= m.w / 2 + 0.15 && Math.abs(z - m.z) <= m.w / 2 + 0.15 && y >= m.y - 0.1 && y <= m.y + m.h + 0.1) {
-        Object.assign(out, { hit: 'mob', x, y, z, t: i * step, mobId: m.id })
-        return out
-      }
-    if (solidAt(Math.floor(x), Math.floor(y), Math.floor(z))) {
-      Object.assign(out, { hit: 'block', x: x - vx * step * 0.5, y: y - vy * step * 0.5, z: z - vz * step * 0.5, t: i * step, mobId: -1 })
-      return out
-    }
   }
   Object.assign(out, { hit: 'none', x, y, z, t: 3, mobId: -1 })
   return out

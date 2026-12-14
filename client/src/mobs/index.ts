@@ -13,6 +13,7 @@ import { buildMobModel, MOB_MODELS, modelKey } from './models'
 import { getItem } from '../items'
 import { FLAG_BABY, FLAG_CURING, FLAG_LOVE, FLAG_SITTING, MOB_DEFS, VARIANT_GRAZE, mobFlags, mobVariant, type Mob } from '../../../server/src/sim/mobs.ts'
 import { XP_ORB } from '../../../server/src/sim/xp.ts'
+import { ARROW_GRAVITY } from '../../../server/src/sim/combat.ts'
 import { Track, type Pose } from '../network/interp'
 import { frameNow, uploadFirst } from '../utils'
 import { quality } from '../bloxity/quality'
@@ -210,8 +211,8 @@ const arrowMaterial = new THREE.MeshLambertMaterial({ vertexColors: true })
 const TRADER = 26
 const TRADER_TAGS = 4
 const ARROWS = 12
-/** gravity a player's arrow arcs with (combat.ts ARROW_GRAVITY) */
-const ARROW_ARC_G = 20
+/** gravity a player's arrow arcs with */
+const ARROW_ARC_G = ARROW_GRAVITY
 // scratch
 const arrowDir = new THREE.Vector3()
 const arrowAim = new THREE.Vector3()

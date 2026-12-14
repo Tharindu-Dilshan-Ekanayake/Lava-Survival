@@ -117,6 +117,8 @@ const CHUNKS_PER_REQUEST = 400
 
 // send position at most 10 times per second
 const SEND_INTERVAL = 100
+/** how often the way to the server and back is measured (ms; a bow shot uses it) */
+const PING_EVERY = 5000
 // matchmaker retry: a cold start can take ~45 s, give up after ~60 s
 const RESOLVE_DEADLINE = 60_000
 const RESOLVE_BACKOFF = [1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000]
@@ -227,6 +229,12 @@ export default class Network {
   private heardTime = NaN
 
   lastSend = 0
+  /** the way to the server and back (ms, eased; asked every PING_EVERY): a bow shot says how far behind its view of the others is */
+  private rtt = 0
+  private nextPing = 0
+  private readonly heardPing = (ms: number) => {
+    if (Number.isFinite(ms) && ms >= 0) this.rtt = this.rtt > 0 ? this.rtt * 0.7 + ms * 0.3 : ms
+  }
   /**
    * Moves go out on a steady 100 ms beat, each with where the camera was exactly on the beat (between
    * the two frames around it). Frames come every ~16 ms, so sending "when 100 ms have passed" made gaps
@@ -708,9 +716,14 @@ export default class Network {
     this.room?.send('use_mob', { seq, mobId })
   }
 
-  /** let go of the bow: look direction and draw (0..1) */
+  /**
+   * let go of the bow: look direction and draw (0..1). And how long ago (ms) the others were where they
+   * are drawn now: the way here from the server (a patch waits half a gap, 25 ms, on the way), drawing
+   * them in the past, and the shot's way up (the server traces the arrow against where they stood then)
+   */
   sendShoot = (seq: number, dx: number, dy: number, dz: number, power: number) => {
-    this.room?.send('shoot', { seq, dx, dy, dz, power })
+    const lag = Math.round(this.rtt + 25 + this.remotePlayers.viewDelay())
+    this.room?.send('shoot', { seq, dx, dy, dz, power, lag })
   }
 
   /** a shield up / down, with the yaw right now */
@@ -801,6 +814,10 @@ export default class Network {
 
     const room = this.room
     if (!room) return
+    if (now >= this.nextPing) {
+      this.nextPing = now + PING_EVERY
+      room.ping(this.heardPing)
+    }
 
     // send own position on the beat (only when changed): where the camera was at the beat itself
     const cam = this.camera.position
