@@ -145,11 +145,14 @@ performance.mark('mb:ui')
 const lava = new LavaMode(scene, control, {
   go: (x, y, z, to) => ui.lavaGo(x, y, z, to),
   out: (title, sub) => ui.hud.setDeathText(title, sub),
+  hold: label => ui.hud.holdRespawn(label),
   ended: () => {
     if (ui.playing && ui.hud.deathOpen) ui.hud.respawnNow()
   }
 })
 network.onRoom = room => lava.attach(room)
+// dying in a round: the death screen waits for the match's word (out, or back on the island soon)
+ui.hud.waitFor = () => lava.awaitWord()
 // into a match's lobby (the loading screen fading): facing west, over the plaza's fountain and the pond
 // to the game's name (server/src/rooms/lavaLobby.ts)
 ui.enterScreen.onDone = () => {

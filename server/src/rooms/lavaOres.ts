@@ -22,6 +22,7 @@ import type { WoodData } from '../sim/content/types.ts'
 import { ARENA_HALF, lavaLevelAt, type Arena } from '../sim/lava.ts'
 import { hash32, rng } from '../sim/random.ts'
 import { buildTree } from '../sim/trees.ts'
+import { autumnWood } from '../sim/worldgen.ts'
 
 /** what the riches need of the world */
 export type ArenaWorld = {
@@ -29,8 +30,6 @@ export type ArenaWorld = {
   put(x: number, y: number, z: number, id: number): void
   /** y of the column's highest solid block (-1: none) */
   top(x: number, z: number): number
-  /** the biome's name at (x, z) (sim/worldgen.ts BIOME_NAMES): which tree is planted there */
-  biome(x: number, z: number): string
   /** a loot chest was just put at (x, y, z): its contents rolled from `table` */
   stock(x: number, y: number, z: number, table: string): void
 }
@@ -75,16 +74,11 @@ const WOOD_TARGET = 270
 /** planted trees: at least this far apart (trunk to trunk), at most this many */
 const TREE_GAP = 5
 const TREES_MAX = 72
-/** the tree planted on a biome's land (sand always gets palms, snow spruces; anything else oaks) */
-const BIOME_WOOD: Record<string, string> = {
-  glacier: 'spruce', snowy: 'spruce', peaks: 'spruce', mountains: 'spruce', redwood_grove: 'spruce',
-  desert: 'palm', canyon: 'palm', beach: 'palm', marsh: 'willow', autumn_forest: 'maple', meadow: 'birch'
-}
 /** what a planted tree may stand on */
 const SOIL = new Set<number>([B.grass_block, B.dirt, B.snowy_grass, B.snow_block, B.sand, B.red_sand, B.moss_block, B.mud])
 const WOOD_BY_ID = new Map<string, WoodData>(WOODS.map(w => [w.id, w]))
-const woodFor = (biome: string, soil: number) =>
-  WOOD_BY_ID.get(soil === B.sand || soil === B.red_sand ? 'palm' : soil === B.snow_block || soil === B.snowy_grass ? 'spruce' : (BIOME_WOOD[biome] ?? 'oak')) ?? WOODS[0]
+/** the tree planted at (x, z): the island is an Autumn biome (sim/worldgen.ts autumnWood: oak, maple or birch), whatever the land */
+const woodFor = (x: number, z: number) => WOOD_BY_ID.get(autumnWood(x, z)) ?? WOODS[0]
 
 /** loot chests per round (one for each player of a full room), at least this far apart; what they hold (content/data/loot.ts) */
 const CHESTS = 15
@@ -181,7 +175,7 @@ export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
     }
 
   // the trees: the logs already standing, then more trees until there is wood enough (before the rocks,
-  // which keep to open ground: never under a crown). Each its biome's kind, on soil over the lava's
+  // which keep to open ground: never under a crown). Each an autumn tree (oak, maple, birch), on soil over the lava's
   // height when fighting opens, with room round it; leaves only go into air.
   for (let j = 0; j < side; j++)
     for (let i = 0; i < side; i++) {
@@ -197,7 +191,7 @@ export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
     const g = ground[col(x, z)]
     if (g < floor || !SOIL.has(w.get(x, g, z))) continue
     if (trunks.some(([tx, tz]) => (tx - x) ** 2 + (tz - z) ** 2 < TREE_GAP * TREE_GAP) || !openAround(x, z, g, 2)) continue
-    const wood = woodFor(w.biome(x, z), w.get(x, g, z))
+    const wood = woodFor(x, z)
     const height = wood.height[0] + Math.floor(rt() * (wood.height[1] - wood.height[0] + 1))
     let logs = 0
     buildTree(wood, x, g + 1, z, height, hash32(salt ^ Math.imul(x, 73856093) ^ Math.imul(z, 19349663)), (bx, by, bz, id, overwrite) => {

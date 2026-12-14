@@ -27,6 +27,7 @@ import { ChatLimiter, cleanChat, type ChatLine } from '../sim/chat.ts'
 import { packSign } from '../sim/signs.ts'
 import { TEAM_MAX, islandView, type IslandView, type IsleList } from '../sim/oneblock.ts'
 import { LavaMatch } from './lavaMatch.ts'
+import { LavaBots } from './lavaBots.ts'
 
 /** tick times kept for load tests (GET /api/stats): the last TICK_RING ticks */
 const TICK_RING = 1200
@@ -275,6 +276,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   }
   /** Lava Survival (rooms/lavaMatch.ts): rounds on fresh land while the lava rises; null in other worlds */
   private lava: LavaMatch | null = null
+  /** Lava Survival: the bots that make a room with few players up to six (rooms/lavaBots.ts) */
+  private bots: LavaBots | null = null
   /** a One Block world (a void, every player on an island of their own: sim/oneblock.ts) */
   private get oneBlockWorld() {
     return this.state.gen === GEN_VOID
@@ -1223,6 +1226,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         // block changes only reach players near them (far chunks come with their edits later)
         onBlock: (x, y, z, id) => this.sendNear('block', { x, y, z, id }, x, z, BLOCK_RANGE),
         onHurt: (playerId, amount, x, z, blocked, tap) => {
+          // (a Lava Survival bot has no browser: the bots take it)
+          if (this.bots?.has(playerId)) return this.bots.hurt(playerId, amount, x, z)
           // armour / a shield may have worn: the inventory goes back with the next flush
           const pd = this.players.get(playerId)
           if (pd) {
@@ -1233,6 +1238,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         },
         // a player's blow or arrow hurt another: named if they die soon; landing a hit ends the striker's spawn guard
         onPvpHit: (attackerId, targetId) => {
+          if (this.bots?.has(targetId)) this.bots.hitBy(targetId, attackerId)
           const tpd = this.players.get(targetId)
           const apd = this.players.get(attackerId)
           if (apd) apd.protectUntil = 0
@@ -1315,7 +1321,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
           }
         }
       },
-      playerId => this.players.get(playerId)?.inv ?? null
+      playerId => this.players.get(playerId)?.inv ?? this.bots?.inv(playerId) ?? null
     )
     if (time !== null) this.session.time = time
     this.session.creative = this.creative
@@ -1350,7 +1356,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         seed,
         gen,
         clients: () => this.clients,
-        inventory: id => this.players.get(id)?.inv ?? null,
+        inventory: id => this.players.get(id)?.inv ?? this.bots?.inv(id) ?? null,
         nameOf: id => this.nameOf(id),
         invChanged: id => {
           const pd = this.players.get(id)
@@ -1364,8 +1370,21 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
           if (pd) pd.spawn = at
           this.clients.find(k => k.sessionId === id)?.send('spawn', at)
         },
+        chat: text => this.broadcast('chat', { from: '', name: '', text } satisfies ChatLine),
+        bots: () => this.bots?.ids ?? [],
+        isBot: id => !!this.bots?.has(id),
+        botMessage: (id, type, msg) => this.bots?.message(id, type, msg),
+        syncBots: (players, lobby) => this.bots?.sync(players, lobby),
+        fillBots: players => this.bots?.fill(players)
+      })
+      this.bots = new LavaBots({
+        state: this.state,
+        world: this.world,
+        session: this.session,
+        nameOf: id => this.nameOf(id),
         chat: text => this.broadcast('chat', { from: '', name: '', text } satisfies ChatLine)
       })
+      this.bots.match = this.lava
     }
     if (furnaces.length) {
       this.session.furnaces.load(furnaces)
@@ -1577,6 +1596,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     const dt = Math.min(dtMs, 250) / 1000
     if (this.lava) {
       this.lava.tick(dt)
+      this.bots?.tick(dt)
       // always bright midday in the arena
       this.session.time = LAVA_DAY_TIME
     }

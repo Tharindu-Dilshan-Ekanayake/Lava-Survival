@@ -262,26 +262,50 @@ export default class Hud {
    * button waits for its countdown; outside Boxity the countdown is 0.
    */
   showDeath() {
-    this.setDeathText(this.deathTitle, '')
+    // (Lava Survival, in the round: no words until the match says out or taken down, the button waiting)
+    this.waiting = !!this.waitFor?.()
+    this.countdown = 0
+    this.setDeathText(this.waiting ? '' : this.deathTitle, '')
     this.death.classList.remove('hidden')
     this.respawnButton.disabled = true
-    this.respawnButton.textContent = this.respawnLabel
+    this.respawnButton.textContent = this.waiting ? '...' : this.respawnLabel
     this.unsubCountdown?.()
     const sdk = boxity.sdk
     // (ads off: the game's own screen, Respawn at once)
     if (sdk && ADS_ENABLED) {
       this.deathHandle = sdk.deathScreen.show()
       this.unsubCountdown = this.deathHandle.onCountdown(n => {
-        this.respawnButton.disabled = n > 0
-        this.respawnButton.textContent = n > 0 ? `${this.respawnLabel} in ${n}` : this.respawnLabel
+        this.countdown = n
+        if (!this.waiting) this.showButton()
       })
     } else {
       this.deathHandle = null
-      this.respawnButton.disabled = false
+      this.respawnButton.disabled = this.waiting
     }
   }
 
+  /** Lava Survival: asked as the player dies; true: the Respawn button waits for the match's word */
+  waitFor: (() => boolean) | null = null
+  private waiting = false
+  /** Boxity's countdown on the button (seconds left; 0: none) */
+  private countdown = 0
+
+  private showButton() {
+    const n = this.countdown
+    this.respawnButton.disabled = n > 0
+    this.respawnButton.textContent = n > 0 ? `${this.respawnLabel} in ${n}` : this.respawnLabel
+  }
+
+  /** the Respawn button waits, showing this (Lava Survival: back on the island soon); null: it may be pressed */
+  holdRespawn(label: string | null) {
+    this.waiting = label !== null
+    if (label === null) return this.showButton()
+    this.respawnButton.disabled = true
+    this.respawnButton.textContent = label
+  }
+
   private tryRespawn() {
+    if (this.waiting) return
     if (this.deathHandle) {
       if (!this.deathHandle.respawn()) return
     }
@@ -294,6 +318,7 @@ export default class Hud {
 
   /** respawn as if the button was pressed (Lava Survival: the round ended while this screen was up) */
   respawnNow() {
+    this.waiting = false
     if (this.deathHandle) boxity.sdk?.deathScreen.hide()
     this.deathHandle = null
     this.death.classList.add('hidden')
@@ -304,6 +329,7 @@ export default class Hud {
 
   /** Leaving to a menu while dead: hide instead of respawning. */
   hideDeath() {
+    this.waiting = false
     this.death.classList.add('hidden')
     this.unsubCountdown?.()
     this.unsubCountdown = null

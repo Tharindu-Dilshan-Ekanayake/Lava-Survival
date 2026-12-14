@@ -82,10 +82,12 @@ export const buildPlayerGeometry = () => {
   const swing = new Float32Array(n)
   const hinge = new Float32Array(n * 4)
   const head = new Float32Array(n * 4)
+  const right = new Float32Array(n)
   const index: number[] = []
   const end = [0, 0, 0]
   let v = 0
   for (const part of PARTS) {
+    const isRight = part === PARTS[ARM_R] ? 1 : 0
     for (let f = 0; f < 6; f++) {
       const [na, sign, t1, t2] = FACE_AXES[f]
       const [ua, u0, u1, va, v0, v1] = part.faces[f]
@@ -99,6 +101,7 @@ export const buildPlayerGeometry = () => {
         uv[v * 2] = (end[ua] ? u1 : u0) / ATLAS_W
         uv[v * 2 + 1] = (end[va] ? v1 : v0) / ATLAS_H
         swing[v] = part.swing ?? 0
+        right[v] = isRight
         if (part.hinge) hinge.set([part.hinge[0] * RIG, part.hinge[1] * RIG, part.hinge[2] * RIG, 0], v * 4)
         // the neck: the bottom middle of the head (no drop, no push forward: w = 1)
         if (part.head) head.set([0, part.box[1] * RIG, 0, 1], v * 4)
@@ -115,14 +118,40 @@ export const buildPlayerGeometry = () => {
   geo.setAttribute('aSwing', new THREE.BufferAttribute(swing, 1))
   geo.setAttribute('aHinge', new THREE.BufferAttribute(hinge, 4))
   geo.setAttribute('aHead', new THREE.BufferAttribute(head, 4))
+  geo.setAttribute('aRight', new THREE.BufferAttribute(right, 1))
   geo.setIndex(index)
   return geo
 }
 
-/** the stand-ins' material: the mobs' own (the same compiled program: mob-walk) on the skin atlas */
+/** the right arm's hinge, the fist below it and where a held item sits (game units, the stand-in's axes: network/remotePlayers.ts) */
+export const RIGHT_HINGE = PARTS[ARM_R].hinge!.map(n => n * RIG) as [number, number, number]
+
+/**
+ * The stand-ins' material: the mobs' walk (mobs/models.ts addWalk) on the skin atlas, and the right
+ * arm's own move on top (aAct per instance, radians, forwards < 0: holding something, a blow, mining),
+ * as the dressed rig's. Its own program (player-walk): the mobs' have no arm move.
+ */
 export const playerMaterial = (atlas: THREE.Texture) => {
   const m = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide })
   addWalk(m)
+  const walk = m.onBeforeCompile
+  m.onBeforeCompile = (shader, renderer) => {
+    walk.call(m, shader, renderer)
+    shader.vertexShader = shader.vertexShader
+      .replace('attribute vec4 aWalk;', 'attribute vec4 aWalk;\nattribute float aRight;\nattribute float aAct;')
+      .replace(
+        'if (aHead.w > 0.5',
+        `if (aRight > 0.5 && aAct != 0.0) {
+  float rc = cos(aAct);
+  float rs = sin(aAct);
+  vec3 r = transformed - aHinge.xyz;
+  transformed = aHinge.xyz + vec3(r.x, r.y * rc - r.z * rs, r.y * rs + r.z * rc);
+}
+if (aHead.w > 0.5`
+      )
+    if (!shader.vertexShader.includes('aRight > 0.5')) console.warn('[players] stand-in arm move not added (mobs/models.ts addWalk changed?)')
+  }
+  m.customProgramCacheKey = () => 'player-walk'
   return m
 }
 

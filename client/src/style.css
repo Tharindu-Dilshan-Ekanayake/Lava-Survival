@@ -4337,9 +4337,12 @@ body.lava-mode .button:hover {
   color: #ffffa0;
 }
 
-/* in a match: the minimap and the goal line give their corner to the sidebar */
+/* in a match: the minimap and the goal line give their corner to the sidebar; no map button and no
+   swap-hands button on the phone controls (the user, 2026-12-14) */
 body.lava-mode .minimap,
-body.lava-mode .goal-hud { display: none !important; }
+body.lava-mode .goal-hud,
+body.lava-mode #tc-map,
+body.lava-mode #tc-swap { display: none !important; }
 .lava-ui.hidden { display: none; }
 .lava-ui { pointer-events: none; user-select: none; }
 .lava-side {
@@ -4388,6 +4391,25 @@ body.lava-mode .goal-hud { display: none !important; }
 /* LOOT: a gold tag */
 .ls-chip { flex: none; padding: 1px 4px 0; font-size: 0.7em; font-style: normal; letter-spacing: 0.08em; text-transform: uppercase; color: #2a1800; text-shadow: none; background: #ffaa00; border: 1px solid #000; box-shadow: inset 1px 1px 0 #ffd88a, inset -1px -1px 0 #b0650a; }
 .ls-chip[hidden] { display: none; }
+/* what a row means, in small letters under it (the user, 2026-12-14: clear to everyone). Width 0 with a
+   min-width of 100%: it wraps to the sidebar's width and never widens it */
+.ls-hint,
+.ls-legend { box-sizing: border-box; width: 0; min-width: 100%; font-size: 11px; line-height: 1.25; color: #bdbdbd; text-shadow: 1px 1px 0 #2a2a2a; white-space: normal; }
+.ls-hint { padding: 0 10px 2px 33px; }
+.ls-hint[hidden] { display: none; }
+/* under a red band: the same band, the row's lower edge moved under the line */
+.ls-hint-next { background: rgba(150, 22, 10, 0.4); color: #ffb4a8; text-shadow: 1px 1px 0 #3f1515; box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.4); }
+.ls-next.has-hint { padding-bottom: 0; box-shadow: inset 0 1px 0 rgba(255, 85, 85, 0.3); }
+.ls-hint-next + .ls-next { margin-top: 2px; }
+/* over the board: what its columns are (the place, the name, the points) */
+.ls-head { display: flex; align-items: center; gap: 6px; margin: 0 6px 1px; padding: 0 4px 1px; font-size: 10px; letter-spacing: 0.08em; color: #9a9a9a; text-shadow: 1px 1px 0 #2a2a2a; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.ls-head i { flex: none; width: 15px; font-style: normal; text-align: center; }
+.ls-head span { flex: 1; }
+.ls-head b { margin-left: 8px; font-weight: normal; }
+/* your own row's tag */
+.ls-you { flex: none; padding: 0 3px; font-size: 0.7em; font-style: normal; letter-spacing: 0.06em; color: #2a2a00; text-shadow: none; background: #ffff55; border: 1px solid #000; }
+/* under POINTS: how they are won */
+.ls-legend { padding: 0 10px 3px; text-align: center; color: #e0c070; text-shadow: 1px 1px 0 #3f2a00; }
 
 /* the lobby's countdown to the round (the user, 2026-12-14: big, for everyone to see): a dark plate at the
    top middle, the round over its seconds in big digits that pop each second (red and bigger in the last five) */
@@ -4426,8 +4448,8 @@ body.lava-mode .goal-hud { display: none !important; }
 .lava-count.tick-b .lc-num { animation: lava-count-b 0.55s cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes lava-count-a { 0% { transform: scale(var(--pop)); } 100% { transform: none; } }
 @keyframes lava-count-b { 0% { transform: scale(var(--pop)); } 100% { transform: none; } }
-/* a phone held upright: under the corner buttons and the sidebar, over the player's head */
-body.mobile.portrait .lava-count { top: 30%; }
+/* a phone held upright: under the corner buttons and the sidebar (six names long), over the player's head */
+body.mobile.portrait .lava-count { top: 40%; }
 /* short screens (a phone on its side): one row, small enough to stay over the banners */
 @media (max-height: 520px) {
   .lava-count { flex-direction: row; gap: 10px; padding: 2px 16px 3px; top: calc(6px + env(safe-area-inset-top, 0px)); }
@@ -4440,8 +4462,8 @@ body.mobile.portrait .lava-count { top: 30%; }
 .ls-title::after { content: ''; flex: 1; height: 2px; background: repeating-linear-gradient(90deg, #ffaa00 0 4px, transparent 4px 6px); }
 .ls-board { margin: 0; padding: 0 6px; list-style: none; font-size: 13px; }
 .ls-board li { display: flex; align-items: center; gap: 6px; padding: 1px 4px; }
-.ls-board li span { flex: 1; min-width: 0; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ls-board li b { margin-left: 8px; font-weight: normal; color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; font-variant-numeric: tabular-nums; }
+.ls-board li span { flex: 0 1 auto; min-width: 0; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-board li b { margin-left: auto; padding-left: 8px; font-weight: normal; color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; font-variant-numeric: tabular-nums; }
 /* the place: a little block, gold, silver and bronze for the top three */
 .ls-rank { flex: none; width: 15px; height: 15px; line-height: 15px; font-size: 10px; font-style: normal; text-align: center; color: #fff; text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6); background: #6b6b6b; border: 1px solid #000; box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.35), inset -1px -1px 0 rgba(0, 0, 0, 0.35); }
 .ls-rank.r1 { background: #e0a91a; }
@@ -4502,6 +4524,15 @@ body.mobile .ls-rank { width: 12px; height: 12px; line-height: 12px; font-size: 
    left, under the platform's logo, over the lobby's countdown (30% down) */
 body.mobile.portrait .lava-side { right: auto; left: calc(8px + env(safe-area-inset-left, 0px)); max-width: 46vw; }
 body.mobile .ls-board { font-size: 11px; }
+body.mobile .ls-hint,
+body.mobile .ls-legend { font-size: 9.5px; }
+body.mobile .ls-hint { padding: 0 7px 2px 24px; }
+body.mobile .ls-legend { padding-inline: 7px; }
+body.mobile .ls-head { font-size: 8.5px; }
+body.mobile .ls-head i { width: 12px; }
+/* a phone held upright, in the lobby: no small lines (the big countdown sits just under the sidebar) */
+body.mobile.portrait .ls-lobby .ls-hint,
+body.mobile.portrait .ls-lobby .ls-legend { display: none; }
 body.mobile .ls-title { padding-inline: 7px; }
 @media (max-height: 520px) { .lava-side { font-size: 12px; min-width: 140px; } .ls-ico { width: 12px; height: 12px; } .lava-banner { top: 14%; } }
 

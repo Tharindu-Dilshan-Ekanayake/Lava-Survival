@@ -4,12 +4,19 @@ import type Control from '../control'
 import type { EffectName } from '../audio/effects'
 import { quality } from '../bloxity/quality'
 import { sideIcon } from './sideIcons'
+import { setAutumnLeaves } from '../particles'
 import { SOLID } from '../../../server/src/sim/blocks.ts'
 import {
   ARCH_X,
   ARENA_HALF,
+  HOT_EVERY,
   HOT_HALF,
+  LAVA_START,
   LOBBY_Y,
+  POINTS_BOUNTY,
+  POINTS_HOT,
+  POINTS_KILL,
+  POINTS_WIN,
   ZONE_X0,
   PHASE_END,
   PHASE_LOBBY,
@@ -42,9 +49,10 @@ import {
  * Tells Control where the lava and the red zone are (it burns and hurts the player), which blocks the
  * player may change (the island in the round, the build zone in the lobby), that falls do not hurt in
  * the lobby and that the build zone's blocks break quickly; puts a player who fell off the lobby island
- * straight back on it; and keeps the match's screens: the sidebar (lava height, clock, alive, what comes
- * next, the zone, points), the big banners, the points toasts, the lobby's big countdown and the round's
- * results.
+ * straight back on it; and keeps the match's screens: the sidebar (how far under the player the lava is,
+ * the round's time, who is alive, what comes next, the zone, each with a small line saying what it means;
+ * the points, with how they are won), the big banners, the points toasts, the lobby's big countdown and
+ * the round's results.
  *
  * And the match's sounds (all made in audio/lavaFx.ts, effects.ts and ambient.ts, no sound files): a tick for
  * each of the lobby's last five seconds, one for each banner (BANNER_SOUNDS), the points, being out, the
@@ -313,6 +321,9 @@ const columnMaterial = (fragmentShader: string, extra: Record<string, THREE.IUni
     side: THREE.DoubleSide
   })
 
+/** a round is made up to this many with bots (server/src/rooms/lavaBots.ts BOT_FILL) */
+const ROUND_FILL = 6
+
 /** the bounty's beam: this wide, this tall (blocks) */
 const BEAM_WIDE = 0.9
 const BEAM_TALL = 96
@@ -325,6 +336,8 @@ export type LavaHooks = {
   go(x: number, y: number, z: number, to: 'arena' | 'lobby'): boolean
   /** the player is out of the round: the death screen's words */
   out(title: string, sub: string): void
+  /** the death screen's Respawn button waits, showing this (taken down: back on the island soon); null: it may be pressed */
+  hold(label: string | null): void
   /** the round is over (a death screen still open goes: the results show over the lobby) */
   ended(): void
 }
@@ -397,6 +410,8 @@ export default class LavaMode {
       <div class="lava-side">
         <div class="ls-lines"></div>
         <div class="ls-title"><span>POINTS</span></div>
+        <div class="ls-legend">${POINTS_LEGEND}</div>
+        <div class="ls-head"><i>#</i><span>PLAYER</span><b>POINTS</b></div>
         <ol class="ls-board"></ol>
       </div>
       <div class="lava-count hidden"><div class="lc-title"></div><div class="lc-num"></div><div class="lc-sub"></div></div>
@@ -405,24 +420,31 @@ export default class LavaMode {
       <div class="lava-result hidden"><div class="lr-title"></div><div class="lr-sub"></div><div class="lr-mine"></div></div>`
     document.body.appendChild(this.root)
     this.lines = this.root.querySelector('.ls-lines')!
-    // the sidebar's rows, made once: a picture, a tag (LOOT), the words, the value on the right
+    // the sidebar's rows, made once: a picture, a tag (LOOT), the words, the value on the right, and
+    // under it a line in small letters saying what it means (the user: clear to everyone)
     for (let i = 0; i < SIDE_ROWS; i++) {
       const el = document.createElement('div')
       el.className = 'ls-row'
       el.hidden = true
       el.innerHTML = '<i class="ls-ico"></i><em class="ls-chip" hidden></em><span class="ls-k"></span><b class="ls-v"></b>'
       this.lines.appendChild(el)
+      const hint = document.createElement('div')
+      hint.className = 'ls-hint'
+      hint.hidden = true
+      this.lines.appendChild(hint)
       this.rows.push({
         el,
         ico: el.querySelector('.ls-ico')!,
         chip: el.querySelector('.ls-chip')!,
         k: el.querySelector('.ls-k')!,
         v: el.querySelector('.ls-v')!,
+        hint,
         icoS: '',
         chipS: '',
         kS: '',
         vS: '',
-        toneS: ''
+        toneS: '',
+        hintS: ''
       })
     }
     this.board = this.root.querySelector('.ls-board')!
@@ -471,6 +493,8 @@ export default class LavaMode {
   private boardsZ = NaN
   private root = document.createElement('div')
   private lines: HTMLElement
+  /** the sidebar shows the lobby's rows (.ls-lobby) */
+  private sideLobby = false
   private board: HTMLElement
   private banner: HTMLElement
   /** the lobby's big countdown to the round, and the second it shows (-1: hidden) */
@@ -518,6 +542,15 @@ export default class LavaMode {
   }
   /** seconds before the next put-back after a fall off the lobby island */
   private rescueWait = 0
+  /**
+   * Dying in the round, the death screen's button waits for the match's word: out (lava_out), or taken
+   * down by another player and back on the island soon (lava_down, then lava_go). Until when it waits
+   * at most (performance.now ms; 0: not waiting), when they are back, by whom, the seconds shown
+   */
+  private holdUntil = 0
+  private downUntil = 0
+  private downBy = ''
+  private downShown = -1
 
   /** Control's gate: the arena while the round is on (under the flood's cap), the build zone in the lobby */
   private mayEdit = (x: number, y: number, z: number) => {
@@ -533,6 +566,8 @@ export default class LavaMode {
     room.onMessage('lava_go', (m: { x: number; y: number; z: number; to: 'arena' | 'lobby' }) => {
       if (!m || ![m.x, m.y, m.z].every(Number.isFinite)) return
       this.hideResult()
+      // (back on the island after being taken down, or anywhere new: the death screen goes)
+      this.holdUntil = this.downUntil = 0
       const to = m.to === 'arena' ? 'arena' : 'lobby'
       // still entering the world (a round began meanwhile): done as soon as the player is in
       this.pendingGo = this.hooks.go(m.x, m.y, m.z, to) ? null : { x: m.x, y: m.y, z: m.z, to }
@@ -552,8 +587,24 @@ export default class LavaMode {
       if (why === 'Hot zone') this.sound('xp', ((this.hotChimes++ % 4) - 1) * 150)
       else if (why !== 'Winner') this.sound('lava_point', why === 'Bounty claimed' ? 500 : why === 'Kill x2' ? 200 : 0)
     })
+    // taken down by another player (not into the lava): still in the round, back on the island in a moment
+    room.onMessage('lava_down', (m: { by?: string; in?: number }) => {
+      if (!m) return
+      const secs = Number.isFinite(m.in) ? Math.max(0, Math.min(10, m.in as number)) : 3
+      const now = performance.now()
+      this.downBy = String(m.by ?? 'a player')
+      this.downUntil = now + secs * 1000
+      // (the server's lava_go brings them back; should it never come, the button is theirs a while later)
+      this.holdUntil = this.downUntil + 4000
+      this.downShown = -1
+      this.hooks.hold('Respawning...')
+      this.showDown(now)
+      this.sound('lava_out', 500)
+    })
     room.onMessage('lava_out', (m: { place?: number; of?: number; by?: string }) => {
       if (!m) return
+      this.holdUntil = this.downUntil = 0
+      this.hooks.hold(null)
       const by = m.by ? `Slain by ${m.by}` : 'Burnt by the lava'
       this.hooks.out("YOU'RE OUT!", `#${m.place ?? '?'} of ${m.of ?? '?'} · ${by}`)
       this.sound('lava_out')
@@ -567,16 +618,41 @@ export default class LavaMode {
     room.onMessage('lava_burn', () => this.control.survival.damage(100))
   }
 
+  /**
+   * the local player just died: in the round at the arena, the death screen's button waits for the
+   * match's word (out, or back on the island soon), a few seconds at most
+   */
+  awaitWord() {
+    const ls = this.active ? this.room?.state?.lava : null
+    if (!ls || !this.atArena || ls.phase !== PHASE_ROUND) return false
+    this.holdUntil = performance.now() + 4000
+    this.downUntil = 0
+    return true
+  }
+
+  /** taken down: the death screen counts down to being back on the island (its words change once a second) */
+  private showDown(now: number) {
+    const s = Math.max(0, Math.ceil((this.downUntil - now) / 1000))
+    if (s === this.downShown) return
+    this.downShown = s
+    this.hooks.out('SLAIN!', `By ${this.downBy} · Back on the island ${s > 0 ? `in ${s}` : 'now'}`)
+  }
+
   /** left the room (or it was not a Lava Survival one) */
   detach() {
     this.room = null
     this.pendingGo = null
+    this.holdUntil = this.downUntil = 0
     this.setActive(false)
   }
 
   setActive(on: boolean) {
     if (on === this.active) return
     this.active = on
+    if (!on) {
+      this.atArena = false
+      setAutumnLeaves(false)
+    }
     this.root.classList.toggle('hidden', !on)
     document.body.classList.toggle('lava-mode', on)
     this.control.editGate = on ? this.mayEdit : null
@@ -600,6 +676,15 @@ export default class LavaMode {
     if (!ls) return
     const go = this.pendingGo
     if (go && this.hooks.go(go.x, go.y, go.z, go.to)) this.pendingGo = null
+    // dead in the round: the death screen's countdown, and its button freed if the match never answers
+    if (this.holdUntil) {
+      const now = performance.now()
+      if (this.downUntil) this.showDown(now)
+      if (now > this.holdUntil) {
+        this.holdUntil = this.downUntil = 0
+        this.hooks.hold(null)
+      }
+    }
     this.time += delta
     // the clock: the server's, run on here between its updates
     if (ls.clock !== this.heard) {
@@ -640,6 +725,8 @@ export default class LavaMode {
     // the island is where the player is when not at the lobby (the lobby is far from every island)
     const b = this.control.body
     const atArena = !nearLobby(b.x, b.z, ls.lx, ls.lz)
+    // (the island's leaves break into autumn pieces: particles AUTUMN_*)
+    if (atArena !== this.atArena) setAutumnLeaves(atArena)
     this.atArena = atArena
     const live = round && atArena
     const zone = live ? zoneAt(t, this.zones, this.zoneNow) : null
@@ -747,34 +834,53 @@ export default class LavaMode {
     const boiling = live && !this.control.survival.dead
     this.setBoil(boiling ? Math.max(0, Math.min(1, 1 - (b.y - level) / BOIL_HEARD)) : 0, boiling && floodOn(t))
     let shown: number
-    if (ls.phase === PHASE_LOBBY) {
-      this.sideRow(0, 'flag', '', 'Round', String(ls.round + 1), '')
-      this.sideRow(1, 'player', '', 'Players', String(ls.total), '')
+    // (a phone held upright keeps the lobby's sidebar short: the big countdown is under it)
+    const inLobby = ls.phase === PHASE_LOBBY
+    if (inLobby !== this.sideLobby) this.lines.parentElement!.classList.toggle('ls-lobby', (this.sideLobby = inLobby))
+    if (inLobby) {
+      this.sideRow(0, 'flag', '', 'Next round', String(ls.round + 1), '')
+      // (bots come with the round, on the island: server/src/rooms/lavaBots.ts BOT_FILL)
+      this.sideRow(1, 'player', '', 'Players in room', String(ls.total), '', ls.total < ROUND_FILL ? `Bots join on the island to make ${ROUND_FILL}` : '')
       if (ls.clock < 0) this.sideRow(2, 'hourglass', '', 'Waiting for players...', '', 'ls-wait')
-      else this.sideRow(2, 'hourglass', '', 'Starting in', clockText(this.clock + 0.99), 'ls-soon')
+      else this.sideRow(2, 'hourglass', '', 'Round starts in', clockText(this.clock + 0.99), 'ls-soon', 'Then everyone goes to the lava island')
       shown = 3
     } else {
-      this.sideRow(0, 'lava', '', 'Lava', `y${Math.max(0, Math.floor(level - ls.base))}`, 'ls-lava')
-      this.sideRow(1, 'clock', '', 'Time', clockText(round ? t : 0), '')
-      this.sideRow(2, 'heart', '', 'Alive', String(ls.alive), '')
-      // the round's next event in red (Loot · PvP in: LOOT as a tag), then the zone's, flashing while outside it
+      // (the user, 2026-12-14: clear to everyone) the lava as how far under you it is, while you play
+      const over = Math.floor(b.y - level)
+      if (round && t < LAVA_START) this.sideRow(0, 'lava', '', 'Lava rises in', clockText(LAVA_START - t + 0.99), 'ls-lava', 'Collect blocks: build up to stay above it')
+      else if (live && !this.control.survival.dead) {
+        if (b.y < level) this.sideRow(0, 'lava', '', 'IN THE LAVA!', '', 'ls-lava ls-out', 'Jump out and build up, now!')
+        else this.sideRow(0, 'lava', '', 'Lava below', over === 1 ? '1 block' : `${over} blocks`, over <= 3 ? 'ls-lava ls-out' : 'ls-lava', over <= 3 ? 'Too close: build up!' : '')
+      } else this.sideRow(0, 'lava', '', 'Lava height', `${Math.max(0, Math.floor(level - ls.base))} blocks`, 'ls-lava')
+      this.sideRow(1, 'clock', '', 'Round time', clockText(round ? t : 0), '')
+      this.sideRow(2, 'heart', '', 'Players alive', String(ls.alive), '', 'Be the last one standing to win')
+      // the round's next event in red (LOOT as a tag while fighting is off), then the zone's, flashing while
+      // outside it; each with what it means under it
       const next = round ? timelineLine(t) : null
       if (!round) this.sideRow(3, 'flag', '', 'Round over', '', 'ls-next')
-      else if (!next) this.sideRow(3, 'lava', '', 'FINAL FLOOD!', '', 'ls-next ls-out')
+      else if (!next) this.sideRow(3, 'lava', '', 'FINAL FLOOD!', '', 'ls-next ls-out', 'The lava floods up: build as high as you can!')
       else {
-        const dot = next.label.indexOf(' · ')
+        const say = NEXT_SAY[next.label]
         const icon = next.label.startsWith('x2') ? 'star' : next.label.startsWith('Hot') || next.label.startsWith('Final') ? 'lava' : 'sword'
-        this.sideRow(3, icon, dot < 0 ? '' : next.label.slice(0, dot), dot < 0 ? next.label : next.label.slice(dot + 3), clockText(next.left + 0.99), 'ls-next')
+        if (say) this.sideRow(3, icon, say[0], say[1], clockText(next.left + 0.99), 'ls-next', say[2])
+        else this.sideRow(3, icon, '', next.label, clockText(next.left + 0.99), 'ls-next')
       }
       shown = 4
       const z = round ? zoneLine(t) : null
       if (z) {
-        if (this.outside) this.sideRow(4, 'zone', '', 'OUTSIDE THE ZONE!', '', 'ls-next ls-zone ls-out')
-        else this.sideRow(4, 'zone', '', z.label, z.left < 0 ? '' : clockText(z.left + 0.99), 'ls-next ls-zone')
+        if (this.outside) this.sideRow(4, 'zone', '', 'OUTSIDE THE ZONE!', '', 'ls-next ls-zone ls-out', 'It hurts here: run inside the white wall!')
+        else {
+          const say = ZONE_SAY[z.label]
+          this.sideRow(4, 'zone', '', say ? say[0] : z.label, z.left < 0 ? '' : clockText(z.left + 0.99), 'ls-next ls-zone', say ? say[1] : '')
+        }
         shown = 5
       }
     }
-    for (let i = shown; i < SIDE_ROWS; i++) if (!this.rows[i].el.hidden) this.rows[i].el.hidden = true
+    for (let i = shown; i < SIDE_ROWS; i++) {
+      const r = this.rows[i]
+      if (!r.el.hidden) r.el.hidden = true
+      if (!r.hint.hidden) r.hint.hidden = true
+    }
     if (ls.board !== this.boardText) {
       this.boardText = ls.board
       let rows: [string, number, number][] = []
@@ -789,16 +895,25 @@ export default class LavaMode {
       this.board.innerHTML = rows
         .map(
           ([name, pts, alive], i) =>
-            `<li class="${alive ? '' : 'out'}${name === me ? ' me' : ''}"><i class="ls-rank r${i + 1}">${i + 1}</i><span>${escapeHtml(name)}</span><b>${pts}</b></li>`
+            `<li class="${alive ? '' : 'out'}${name === me ? ' me' : ''}"><i class="ls-rank r${i + 1}">${i + 1}</i><span>${escapeHtml(name)}</span>${name === me ? '<em class="ls-you">YOU</em>' : ''}<b>${pts}</b></li>`
         )
         .join('')
     }
   }
 
-  /** one of the sidebar's rows: each part set only when it changes */
-  private sideRow(i: number, icon: string, chip: string, label: string, value: string, tone: string) {
+  /** one of the sidebar's rows (and what it means, under it: '' none): each part set only when it changes */
+  private sideRow(i: number, icon: string, chip: string, label: string, value: string, tone: string, hint = '') {
     const r = this.rows[i]
     if (r.el.hidden) r.el.hidden = false
+    if (r.hint.hidden === !!hint) r.hint.hidden = !hint
+    if (r.hintS !== hint || r.toneS !== tone) {
+      // (the row and its line share one band: the row's lower edge goes under the line)
+      r.el.className = `ls-row${tone ? ` ${tone}` : ''}${hint ? ' has-hint' : ''}`
+      r.hint.className = tone.includes('ls-next') ? 'ls-hint ls-hint-next' : 'ls-hint'
+      if (r.hintS !== hint) r.hint.textContent = hint
+      r.hintS = hint
+      r.toneS = tone
+    }
     if (r.icoS !== icon) {
       r.icoS = icon
       r.ico.style.backgroundImage = sideIcon(icon)
@@ -810,10 +925,6 @@ export default class LavaMode {
     }
     if (r.kS !== label) r.k.textContent = r.kS = label
     if (r.vS !== value) r.v.textContent = r.vS = value
-    if (r.toneS !== tone) {
-      r.toneS = tone
-      r.el.className = tone ? `ls-row ${tone}` : 'ls-row'
-    }
   }
 
   /**
@@ -999,8 +1110,33 @@ interface SideRow {
   icoS: string
   chipS: string
   kS: string
+  /** what the row means, in small letters under it (hidden when there is nothing to say) */
+  hint: HTMLElement
   vS: string
   toneS: string
+  hintS: string
 }
+
+/**
+ * The round's next event in words anyone gets (the user, 2026-12-14: clear to everyone), by
+ * timelineLine's label: [tag, words, what it means]
+ */
+const NEXT_SAY: Record<string, [string, string, string]> = {
+  'Loot · PvP in': ['LOOT', 'Fighting starts in', 'Mine, craft and build: no fighting yet'],
+  'Bounty in': ['', 'Bounty in', `The leader gets marked: kill them for +${POINTS_BOUNTY}`],
+  Bounty: ['', 'Bounty ends in', `Kill the marked leader (red beam) for +${POINTS_BOUNTY}`],
+  'x2 points': ['', 'Double points', `Every kill is worth ${POINTS_KILL * 2} points now`],
+  'Hot zone in': ['', 'Hot zone in', 'A gold square: stand in it for points'],
+  'Hot zone': ['', 'Hot zone ends in', `+${POINTS_HOT} point every ${HOT_EVERY} s in the gold square`],
+  'Final flood in': ['', 'Final flood in', 'Then the lava floods up fast: build high!']
+}
+/** and the red zone's, by zoneLine's label: [words, what it means] */
+const ZONE_SAY: Record<string, [string, string]> = {
+  'Zone closes in': ['Red zone closes in', 'Stay inside the white wall'],
+  'Zone closing': ['Red zone closing', 'Get inside the white wall now'],
+  'Final zone': ['Final safe zone', 'Outside the zone hurts']
+}
+/** under POINTS: how points are won (the user asked what they are) */
+const POINTS_LEGEND = `Kill +${POINTS_KILL} · Bounty +${POINTS_BOUNTY} · Hot zone +${POINTS_HOT} · Win +${POINTS_WIN}`
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)

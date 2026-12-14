@@ -47,6 +47,33 @@ let heldModelOf: ((id: string) => HeldModel | null) | null = null
 export const setHeldModels = (fn: (id: string) => HeldModel | null) => {
   heldModelOf = fn
 }
+/** an item as held ('' or still loading: null) */
+export const heldModelFor = (id: string) => (id && heldModelOf ? heldModelOf(id) : null)
+
+/**
+ * An item's place in a fist (the fist's axes: the model's; rig units): a shield on the forearm, a block
+ * in front of the fist, a sprite edge-on with its tip forwards and up (an upright one, a torch, pointing
+ * forwards out of it). The dressed rig and the stand-ins (network/remotePlayers.ts) both hold them so.
+ */
+export const placeHeld = (o: THREE.Object3D, model: HeldModel, id: string, right: boolean) => {
+  o.rotation.set(0, 0, 0)
+  if (id === 'shield') {
+    o.scale.setScalar(HELD_FLAT * 1.1)
+    o.position.set(right ? 0.25 : -0.25, 0.7, 0.55)
+  } else if (!model.flat) {
+    o.scale.setScalar(HELD_BLOCK)
+    o.position.set(0, -0.35, 0.55)
+  } else {
+    o.scale.setScalar(HELD_FLAT)
+    if (model.stem) {
+      o.rotation.set(Math.PI / 2 - 0.35, -Math.PI / 2, 0, 'XYZ')
+      o.position.set(0, -0.1, 0.45)
+    } else {
+      o.rotation.set(0, -Math.PI / 2, 0)
+      o.position.set(0, 0.3 * HELD_FLAT, 0.3 * HELD_FLAT)
+    }
+  }
+}
 
 /** what another player is doing (RemotePlayers fills it from the room state every frame) */
 export type AvatarPose = {
@@ -67,11 +94,11 @@ export type AvatarPose = {
 /** bones turned by the walk / swing / sneak / look animations (player.glb names) */
 const POSE_BONES = ['Spine1', 'Neck1', 'ArmR1', 'ArmL1', 'LegR1', 'LegL1']
 /** rig units: the fist, from the shoulder (the arm hangs 2.4 down) */
-const FIST_DOWN = 2.15
+export const FIST_DOWN = 2.15
 /** held items' size (rig units; the rig is 6.4 tall for the game's 1.8) */
 const HELD_FLAT = 1.9
 const HELD_BLOCK = 0.95
-const SWING_SECS = 0.3
+export const SWING_SECS = 0.3
 
 let basePromise: Promise<GLTF> | null = null
 /** rest transform inverses of every player.glb bone, captured once before any animation */
@@ -1116,29 +1143,10 @@ export class RemoteAvatar {
     const old = right ? this.heldMeshR : this.heldMeshL
     if (old) fist.remove(old)
     let mesh: THREE.Mesh | null = null
-    const model = id && heldModelOf ? heldModelOf(id) : null
+    const model = heldModelFor(id)
     if (model) {
       mesh = new THREE.Mesh(model.mesh.geometry, model.mesh.material)
-      if (id === 'shield') {
-        // the shield's face forwards, on the forearm
-        mesh.scale.setScalar(HELD_FLAT * 1.1)
-        mesh.position.set(right ? 0.25 : -0.25, 0.7, 0.55)
-      } else if (!model.flat) {
-        // a block in front of the fist
-        mesh.scale.setScalar(HELD_BLOCK)
-        mesh.position.set(0, -0.35, 0.55)
-      } else {
-        // a sprite held edge-on to the player's sides: its tip (the icon's top right) forwards and
-        // up, its handle (bottom left) in the fist; upright ones (a torch) point forwards out of it
-        mesh.scale.setScalar(HELD_FLAT)
-        if (model.stem) {
-          mesh.rotation.set(Math.PI / 2 - 0.35, -Math.PI / 2, 0, 'XYZ')
-          mesh.position.set(0, -0.1, 0.45)
-        } else {
-          mesh.rotation.set(0, -Math.PI / 2, 0)
-          mesh.position.set(0, 0.3 * HELD_FLAT, 0.3 * HELD_FLAT)
-        }
-      }
+      placeHeld(mesh, model, id, right)
       fist.add(mesh)
     }
     if (right) {

@@ -47,7 +47,7 @@ import {
   TINT_WATER
 } from '../../../server/src/sim/blocks.ts'
 import { CHUNK, HEIGHT } from '../../../server/src/sim/constants.ts'
-import { climate } from '../../../server/src/sim/worldgen.ts'
+import { climate, inLavaSea } from '../../../server/src/sim/worldgen.ts'
 import { DIRS, shapeBoxes } from '../../../server/src/sim/shapes.ts'
 import { isWater, liquidTop } from '../../../server/src/sim/water.ts'
 
@@ -162,6 +162,14 @@ const BIRCH = hex(0x80a755)
 const SPRUCE = hex(0x619961)
 const WATER = hex(0x3f76e4)
 const WHITE = [255, 255, 255]
+/**
+ * Lava Survival's islands are an Autumn biome (the user, 2026-12-14; their trees: sim/worldgen.ts
+ * autumnWood): oak leaves red, birch leaves yellow (a maple's are orange in their own picture). Only in a
+ * Lava Survival world, only over its lava sea (the lobby stays green); the same colours as
+ * particles/index.ts AUTUMN_*
+ */
+const AUTUMN_OAK = hex(0xd43c26)
+const AUTUMN_BIRCH = hex(0xf0c22e)
 
 const smooth = (a: number, b: number, v: number) => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)))
@@ -193,6 +201,8 @@ const QUEUE = 1 << 19
 const queue = new Int32Array(QUEUE)
 const grassTint = new Uint8Array(CHUNK * CHUNK * 3)
 const foliageTint = new Uint8Array(CHUNK * CHUNK * 3)
+/** the column is an autumn island's (1) */
+const autumnCol = new Uint8Array(CHUNK * CHUNK)
 
 class Builder {
   constructor(maxFaces: number) {
@@ -336,6 +346,12 @@ let flowers3d = false
 let hideGrass = false
 export const setHideGrass = (hide: boolean) => {
   hideGrass = hide
+}
+
+/** a Lava Survival world: its islands' leaves in autumn colours (the worker's 'init': its version is GEN_LAVA) */
+let autumnWorld = false
+export const setAutumnWorld = (on: boolean) => {
+  autumnWorld = on
 }
 
 /** see-through tiles (the main thread works them out from the atlas: setCutoutTiles) */
@@ -486,6 +502,7 @@ export const meshChunk = (seed: number, cx: number, cz: number, neighbour: (dx: 
       const at = (lz * CHUNK + lx) * 3
       climateTint(GRASS_DRY, GRASS_MID, GRASS_LUSH, GRASS_COLD, t, m, grassTint, at)
       climateTint(FOLIAGE_DRY, FOLIAGE_MID, FOLIAGE_LUSH, FOLIAGE_COLD, t, m, foliageTint, at)
+      autumnCol[lz * CHUNK + lx] = autumnWorld && inLavaSea(cx * CHUNK + lx, cz * CHUNK + lz) ? 1 : 0
     }
 
   // 5. faces
@@ -540,12 +557,14 @@ const tintFor = (id: number, face: number, lx: number, lz: number, out: number[]
     return out
   }
   if (t === TINT_FOLIAGE) {
+    // (oak only: willow and palm leaves share its tint)
+    if (id === B.oak_leaves && autumnCol[lz * CHUNK + lx]) return AUTUMN_OAK
     out[0] = foliageTint[at]
     out[1] = foliageTint[at + 1]
     out[2] = foliageTint[at + 2]
     return out
   }
-  if (t === TINT_BIRCH) return BIRCH
+  if (t === TINT_BIRCH) return autumnCol[lz * CHUNK + lx] ? AUTUMN_BIRCH : BIRCH
   if (t === TINT_SPRUCE) return SPRUCE
   if (t === TINT_WATER) return WATER
   return WHITE

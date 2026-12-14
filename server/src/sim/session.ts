@@ -1987,9 +1987,10 @@ export class GameSession {
    * charge, the held weapon and its enchantments, a critical blow while falling); the one hit takes it
    * as any blow (a shield, armour, Ward), and is pushed back from the striker. Creative (the world, or
    * either of them): the blow lands (pushed back, a red flash and a cry) but hurts nobody and wears
-   * nothing. Returns the damage before armour (0: none: out of reach, dead, hidden, Creative).
+   * nothing. Returns the damage before armour (0: none: out of reach, dead, hidden, Creative). `scale`:
+   * the blow's share (a Lava Survival bot's softer hand: rooms/lavaBots.ts).
    */
-  attackPlayer(p: SimPlayer, targetId: string, inv: Inventory, crit = false) {
+  attackPlayer(p: SimPlayer, targetId: string, inv: Inventory, crit = false, scale = 1) {
     if (p.dead || targetId === p.id) return 0
     const target = this.players.find(q => q.id === targetId)
     if (!target || target.dead || target.hidden || !this.pvpOpen(targetId)) return 0
@@ -2006,7 +2007,7 @@ export class GameSession {
     this.lastSwing.set(p.id, this.time)
     const strength = strengthOf(charge)
     const blow = Math.max(0, weaponDamage(id) + meleeBonus(inv.held, false, false) + meleeEffectBonus(inv.effects, this.time)) * strength * (crit && charge >= CRIT_CHARGE ? CRIT : 1)
-    const damage = Math.min(PVP_MOST, blow * PVP_DAMAGE)
+    const damage = Math.min(PVP_MOST, blow * PVP_DAMAGE * scale)
     if (damage <= 0) return 0
     this.sim.endSafe(p.id)
     wearForAttack(inv)

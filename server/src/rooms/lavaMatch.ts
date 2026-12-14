@@ -10,10 +10,16 @@
  * the round starts it gets its riches (ore rocks, shallow veins, trees where wood is short, loot chests:
  * rooms/lavaOres.ts) and its red zone's stages (sim/lava.ts zonesFor).
  *
+ * Bots (rooms/lavaBots.ts) make a round with few players up to six: they come as it starts, straight onto
+ * its island (none wait in the lobby), and are in it as players are (in the round, on the board), told
+ * what a browser would be told; a round ends once no player is left in it (they are only there to play with).
+ *
  * Messages to players:
  * - lava_go { x, y, z, to }   stand here (feet), back at full health: to 'arena' (the round starts) or 'lobby'
  * - lava_banner { title, sub } a big line across the screen
  * - lava_out { place, of, by } the player is out of the round (by: who took them out, '' = the lava)
+ * - lava_down { by, in }      taken down by another player (not into the lava): back on the island in `in`
+ *                             seconds (a lava_go 'arena' brings them back; only the lava puts a player out)
  * - lava_end { winner, points, place, of, mine, kills } the round is over
  * - lava_point { n, why }     points just earned
  * - lava_burn {}              left deep in the lava: the browser burns the player down now
@@ -24,7 +30,6 @@ import type { GameSession } from '../sim/session.ts'
 import type Inventory from '../sim/inventory.ts'
 import { HOTBAR_SIZE } from '../sim/inventory.ts'
 import { parseEditKey, type VoxelWorld } from '../sim/voxel.ts'
-import { BIOME_NAMES, biomeAt } from '../sim/worldgen.ts'
 import {
   ANNOUNCEMENTS,
   ARENA_HALF,
@@ -60,10 +65,12 @@ import {
   pvpOn,
   zoneAt,
   zoneEditable,
+  zoneNext,
   zonesFor,
   type Arena,
   type Zone
 } from '../sim/lava.ts'
+import { B, LEAVES, LIQUID, LOGS, SOLID } from '../sim/blocks.ts'
 import { hash32 } from '../sim/random.ts'
 import { buildLobby, clearZone } from './lavaLobby.ts'
 import { arenaChunks, seedArena } from './lavaOres.ts'
@@ -84,6 +91,15 @@ export type LavaHost = {
   /** where the player comes back after a death (and is told so) */
   setSpawn(id: string, at: { x: number; y: number; z: number }): void
   chat(text: string): void
+  /** the bots' ids (rooms/lavaBots.ts), in the order they came */
+  bots(): readonly string[]
+  isBot(id: string): boolean
+  /** what the match tells a bot (as a player's browser is told) */
+  botMessage(id: string, type: string, msg: unknown): void
+  /** no bots in the lobby (and none once no player is left): players in the room, and whether everyone waits there */
+  syncBots(players: number, lobby: boolean): void
+  /** a round is starting: bots up to the room's fill with its players */
+  fillBots(players: number): void
 }
 
 /** server's own lava check: feet this deep for this long, and the browser is told to burn them down */
@@ -113,6 +129,22 @@ const STARTER: [string, number][] = [
 const ZONE_NOTE_MS = 20_000
 /** the next arena's chunks generated per step while everyone waits (its riches go in as the round starts) */
 const SEED_CHUNKS_PER_STEP = 2
+/**
+ * Taken down by another player (not into the lava): back on the island this many seconds later, somewhere
+ * inside the red zone, well above the lava and away from everyone else, with the starter kit (what they
+ * carried fell where they went down). Nobody can hit them for a moment after (no spawn kills).
+ */
+const DOWN_SECONDS = 3
+const BACK_GUARD = 3
+/**
+ * coming back: open ground this high above the lava (feet), the spot farthest from everyone winning; late
+ * in a round with no such ground left, the highest place found (a tower, a treetop) at least BACK_LEAST up
+ */
+const BACK_ABOVE = 3
+const BACK_LEAST = 1.5
+const BACK_TRIES = 32
+/** feet this close above the lava's surface (or less) when they died: the lava took them (out) */
+const LAVA_DEATH = 0.25
 
 export class LavaMatch {
   constructor(private host: LavaHost) {}
@@ -152,6 +184,14 @@ export class LavaMatch {
   /** the round's red zone: its stages (sim/lava.ts zonesFor) and where it is now (filled in place) */
   private zones: Zone[] = []
   private zoneNow: Zone = { x: 0, z: 0, half: 0 }
+  /** where the red zone is this step (null: not closing in yet) */
+  private zoneCur: Zone | null = null
+  /** taken down by another player, still in the round: seconds until they are back on the island */
+  private down = new Map<string, number>()
+  /** back on the island: round time until which nobody can hit them */
+  private guard = new Map<string, number>()
+  /** burnt down by the server's own check (deep in the lava, far outside the zone): out, whoever hit them last */
+  private burnt = new Set<string>()
 
   /** the room just opened: the lobby island (once), then the first arena */
   start() {
@@ -177,17 +217,36 @@ export class LavaMatch {
     return this.lobbyFor(id)
   }
 
-  /** where a player stands in the lobby */
+  /** where a player stands in the lobby (the bots' spots after the players') */
   lobbyFor(id: string) {
     let i = 0
+    let found = false
     for (const c of this.host.clients()) {
-      if (c.sessionId === id) break
+      if (c.sessionId === id) {
+        found = true
+        break
+      }
       i++
+    }
+    if (!found) {
+      const k = this.host.bots().indexOf(id)
+      if (k >= 0) i += k
     }
     return lobbySpot(this.lobby.x, this.lobby.z, i)
   }
 
+  /** everyone in the match: the players, then the bots */
+  private members() {
+    const out: string[] = []
+    for (const c of this.host.clients()) out.push(c.sessionId)
+    for (const id of this.host.bots()) out.push(id)
+    return out
+  }
+
   left(id: string) {
+    this.down.delete(id)
+    this.guard.delete(id)
+    this.burnt.delete(id)
     if (this.alive.delete(id)) this.afterLoss()
     this.deepFor.delete(id)
     this.inZone.delete(id)
@@ -197,7 +256,7 @@ export class LavaMatch {
 
   /** may this player be hit by another now (the session's PvP gate) */
   canHit(id: string) {
-    return this.phase === PHASE_ROUND && pvpOn(this.t) && this.alive.has(id)
+    return this.phase === PHASE_ROUND && pvpOn(this.t) && this.alive.has(id) && !this.down.has(id) && (this.guard.get(id) ?? 0) <= this.t
   }
 
   /** may this player change this block: in the round, the arena; waiting in the lobby, the build zone */
@@ -211,12 +270,17 @@ export class LavaMatch {
     return zoneEditable(x, y, z, this.lobby.x, this.lobby.z)
   }
 
-  /** a player died (their own browser says so); killer: who hit them last (null: the lava, a fall...) */
+  /**
+   * a player died (their own browser says so); killer: who hit them last (null: the lava, a fall...).
+   * Only the lava puts a player out: taken down by another player anywhere else, they are back on the
+   * island in a moment (DOWN_SECONDS); the lava, a fall or hunger with nobody to blame, or the server's
+   * own burn (deep in the lava, far outside the red zone), and they are out
+   */
   died(id: string, killer: string | null) {
-    if (!this.alive.delete(id)) return
+    if (!this.alive.has(id) || this.down.has(id)) return
     this.deepFor.delete(id)
-    const place = this.alive.size + 1
-    const of = this.entrants.size
+    this.guard.delete(id)
+    const burnt = this.burnt.delete(id)
     let by = ''
     if (killer && killer !== id && this.alive.has(killer)) {
       by = this.host.nameOf(killer)
@@ -231,15 +295,109 @@ export class LavaMatch {
       this.kills.set(killer, (this.kills.get(killer) ?? 0) + 1)
     }
     if (this.ls.bounty === id) this.ls.bounty = ''
+    if (by && !burnt && this.phase === PHASE_ROUND && !this.inLava(id)) {
+      this.down.set(id, DOWN_SECONDS)
+      // (the round may end meanwhile: their death screen then takes them up to the lobby)
+      this.host.setSpawn(id, this.lobbyFor(id))
+      this.send(id, 'lava_down', { by, in: DOWN_SECONDS })
+      this.publish()
+      return
+    }
+    this.out(id, by)
+  }
+
+  /** out of the round: their place, who did it ('' = the lava), and up to the lobby */
+  private out(id: string, by: string) {
+    if (!this.alive.delete(id)) return
+    this.down.delete(id)
+    this.guard.delete(id)
+    const place = this.alive.size + 1
+    const of = this.entrants.size
     this.send(id, 'lava_out', { place, of, by })
     this.host.setSpawn(id, this.lobbyFor(id))
     this.afterLoss()
     this.publish()
   }
 
+  /** were they in the lava as they died (feet at its surface or under, or in a lava block)? */
+  private inLava(id: string) {
+    const p = this.host.state.players.get(id)
+    if (!p) return true
+    const feet = p.y - EYE_HEIGHT
+    if (feet < this.level + LAVA_DEATH) return true
+    const b = this.host.world.getBlock(Math.floor(p.x), Math.floor(feet + 0.1), Math.floor(p.z))
+    return b === B.lava || (b >= B.lava_flow && b <= B.lava_flow + 7)
+  }
+
+  /**
+   * where a player taken down comes back: inside the red zone (the island's square before it closes in),
+   * on open ground (not a treetop, not a pool) at least BACK_ABOVE over the lava, as far as can be from
+   * everyone else still in the round; with none left, the highest place at least BACK_LEAST over it.
+   * null: nowhere is left (they are out)
+   */
+  private backSpot(id: string, level: number, zone: Zone | null) {
+    const a = this.arena
+    const w = this.host.world
+    const cx = zone ? zone.x : a.cx
+    const cz = zone ? zone.z : a.cz
+    const half = Math.max(1, (zone ? zone.half : a.half) - 3)
+    let best: { x: number; y: number; z: number } | null = null
+    let bestD = -1
+    let high: { x: number; y: number; z: number } | null = null
+    for (let k = 0; k < BACK_TRIES; k++) {
+      const x = Math.floor(cx + (Math.random() * 2 - 1) * half)
+      const z = Math.floor(cz + (Math.random() * 2 - 1) * half)
+      if (!insideBorder(x + 0.5, z + 0.5, a.cx, a.cz, a.half - 3)) continue
+      const top = w.topY(x, z)
+      if (top < 0 || top + 1 < level + BACK_LEAST) continue
+      const ground = w.getBlock(x, top, z)
+      if (!SOLID[ground] || LIQUID[w.getBlock(x, top + 1, z)] || SOLID[w.getBlock(x, top + 2, z)]) continue
+      if (!high || top + 1 > high.y) high = { x: x + 0.5, y: top + 1, z: z + 0.5 }
+      if (top + 1 < level + BACK_ABOVE || LEAVES[ground] || LOGS[ground]) continue
+      let d = Infinity
+      for (const o of this.alive) {
+        const q = o === id ? undefined : this.host.state.players.get(o)
+        if (!q || q.dead) continue
+        d = Math.min(d, (q.x - x - 0.5) ** 2 + (q.z - z - 0.5) ** 2)
+      }
+      if (d > bestD) {
+        bestD = d
+        best = { x: x + 0.5, y: top + 1, z: z + 0.5 }
+      }
+    }
+    return best ?? high
+  }
+
+  /** the players taken down whose wait is over: back on the island (nowhere left above the lava: out) */
+  private bringBack(dt: number, level: number, zone: Zone | null) {
+    for (const [id, left] of this.down) {
+      if (left - dt > 0) {
+        this.down.set(id, left - dt)
+        continue
+      }
+      this.down.delete(id)
+      const at = this.backSpot(id, level, zone)
+      if (!at) {
+        this.out(id, '')
+        if (this.phase !== PHASE_ROUND) return
+        continue
+      }
+      this.guard.set(id, this.t + BACK_GUARD)
+      this.deepFor.delete(id)
+      this.starterKit(id)
+      this.host.session.playerSpawned(id, at.x, at.z)
+      this.goTo(id, at, 'arena')
+    }
+  }
+
   /** each simulation step */
   tick(dt: number) {
     const ls = this.ls
+    // the bots: none in the lobby (they come with a round), none once nobody is left
+    const bots = this.host.bots().length
+    this.host.syncBots(this.host.clients().length, this.phase === PHASE_LOBBY)
+    // (bots came or went: the room's count shows them)
+    if (this.host.bots().length !== bots) this.publish()
     // (everyone not in the round: kept on the lobby, given blocks in its build zone)
     this.keepOnLobby(dt)
     this.zoneTick(dt)
@@ -248,8 +406,9 @@ export class LavaMatch {
       const n = this.host.clients().length
       if (n === 0) this.lobbyLeft = null
       else {
-        if (this.lobbyLeft === null) this.lobbyLeft = n >= MIN_PLAYERS ? LOBBY_SECONDS : LOBBY_SOLO_SECONDS
-        else if (n >= MIN_PLAYERS && this.lobbyLeft > LOBBY_SECONDS) this.lobbyLeft = LOBBY_SECONDS
+        const all = n + this.host.bots().length
+        if (this.lobbyLeft === null) this.lobbyLeft = all >= MIN_PLAYERS ? LOBBY_SECONDS : LOBBY_SOLO_SECONDS
+        else if (all >= MIN_PLAYERS && this.lobbyLeft > LOBBY_SECONDS) this.lobbyLeft = LOBBY_SECONDS
         this.lobbyLeft -= dt
         if (this.lobbyLeft <= 0) {
           this.lobbyLeft = null
@@ -290,6 +449,7 @@ export class LavaMatch {
     }
     const level = lavaLevelAt(t, this.arena.base, this.arena.top, this.arena.cap)
     const zone = zoneAt(t, this.zones, this.zoneNow)
+    this.zoneCur = zone
     const a = this.arena
     // the hot zone: a point every HOT_EVERY seconds to everyone standing in it
     if (hotOn(t)) {
@@ -316,9 +476,12 @@ export class LavaMatch {
       this.deepFor.set(id, d)
       if (d >= DEEP_SECONDS) {
         this.deepFor.set(id, -3)
+        this.burnt.add(id)
         this.send(id, 'lava_burn', {})
       }
     }
+    this.bringBack(dt, level, zone)
+    if (this.phase !== PHASE_ROUND) return
     if (level >= this.arena.cap && this.capAt < 0) this.capAt = t
     if (this.capAt >= 0 && t - this.capAt > CAP_GRACE) this.finish()
   }
@@ -331,8 +494,7 @@ export class LavaMatch {
   private keepOnLobby(dt: number) {
     if ((this.lobbyCheck -= dt) > 0) return
     this.lobbyCheck = 1
-    for (const c of this.host.clients()) {
-      const id = c.sessionId
+    for (const id of this.members()) {
       if (this.alive.has(id)) continue
       const p = this.host.state.players.get(id)
       if (!p || p.dead) continue
@@ -413,11 +575,13 @@ export class LavaMatch {
     this.send(id, 'lava_go', { ...at, to })
   }
 
-  /** someone is out (or left): is the round over? */
+  /** someone is out (or left): is the round over? (also once only bots are left in it) */
   private afterLoss() {
     if (this.phase !== PHASE_ROUND) return
     const solo = this.entrants.size < MIN_PLAYERS
-    if (this.alive.size === 0 || (!solo && this.alive.size <= 1)) this.finish()
+    let players = 0
+    for (const id of this.alive) if (!this.host.isBot(id)) players++
+    if (this.alive.size === 0 || (!solo && this.alive.size <= 1) || players === 0) this.finish()
   }
 
   private begin() {
@@ -440,12 +604,18 @@ export class LavaMatch {
     this.points.clear()
     this.kills.clear()
     this.deepFor.clear()
+    this.down.clear()
+    this.guard.clear()
+    this.burnt.clear()
     // (the build zone's blocks stay behind: everyone starts with empty hands)
     this.inZone.clear()
     this.zoneCleared = false
-    const spots = this.arenaSpots(clients.length)
-    clients.forEach((c, i) => {
-      const id = c.sessionId
+    this.zoneCur = null
+    // the bots that make it up to six, onto the island with everyone
+    this.host.fillBots(clients.length)
+    const everyone = this.members()
+    const spots = this.arenaSpots(everyone.length)
+    everyone.forEach((id, i) => {
       this.alive.add(id)
       this.entrants.set(id, this.host.nameOf(id))
       this.points.set(id, 0)
@@ -518,10 +688,16 @@ export class LavaMatch {
     this.lobbyLeft = null
     this.alive.clear()
     this.places.clear()
+    this.down.clear()
+    this.guard.clear()
+    this.burnt.clear()
     this.inZone.clear()
+    this.zoneCur = null
     const next = this.round + 1
     // the last round's island, its land and edits, is dropped: nobody goes back there
     this.forgetArena()
+    // (the bots go with it: none wait in the lobby)
+    this.host.syncBots(this.host.clients().length, true)
     // the next round's island
     this.arena = arenaFor(this.host.seed, next)
     this.zones = []
@@ -539,8 +715,7 @@ export class LavaMatch {
     ls.bounty = ''
     ls.hx = this.arena.cx
     ls.hz = this.arena.cz
-    for (const c of this.host.clients()) {
-      const id = c.sessionId
+    for (const id of this.members()) {
       this.emptyHands(id)
       const at = this.lobbyFor(id)
       this.host.setSpawn(id, at)
@@ -576,7 +751,6 @@ export class LavaMatch {
       get: (x, y, z) => w.getBlock(x, y, z),
       put: (x, y, z, id) => s.putBlock(x, y, z, id),
       top: (x, z) => w.topY(x, z),
-      biome: (x, z) => BIOME_NAMES[biomeAt(seed, x, z, gen)],
       stock: (x, y, z, table) => s.stockChest(x, y, z, table)
     })
   }
@@ -658,7 +832,7 @@ export class LavaMatch {
   private publish() {
     const ls = this.ls
     ls.alive = this.alive.size
-    ls.total = this.host.clients().length
+    ls.total = this.host.clients().length + this.host.bots().length
     // places of those already out (kept for the results)
     if (this.phase === PHASE_ROUND) for (const id of this.entrants.keys()) if (!this.alive.has(id) && !this.places.has(id)) this.places.set(id, this.alive.size + 1)
     const rows = [...this.entrants.entries()]
@@ -673,7 +847,8 @@ export class LavaMatch {
   }
 
   private send(id: string, type: string, msg: unknown) {
-    this.host.clients().find(c => c.sessionId === id)?.send(type, msg)
+    if (this.host.isBot(id)) this.host.botMessage(id, type, msg)
+    else this.host.clients().find(c => c.sessionId === id)?.send(type, msg)
   }
   private broadcast(type: string, msg: unknown) {
     for (const c of this.host.clients()) c.send(type, msg)
@@ -685,6 +860,27 @@ export class LavaMatch {
   }
   get inRound() {
     return this.phase === PHASE_ROUND
+  }
+  /** seconds into the round */
+  get roundTime() {
+    return this.t
+  }
+  get arenaNow(): Arena {
+    return this.arena
+  }
+  /** the lobby island's middle */
+  get lobbyAt() {
+    return this.lobby
+  }
+  /** the red zone now (null: not closing in yet, or no round) */
+  get zone(): Zone | null {
+    return this.phase === PHASE_ROUND ? this.zoneCur : null
+  }
+  /** the safe zone the red zone is closing to (the final one at the end; null before it starts) */
+  get zoneGoal(): Zone | null {
+    if (this.phase !== PHASE_ROUND || !this.zoneCur) return null
+    const k = zoneNext(this.t)
+    return k > 0 ? this.zones[k] ?? this.zoneCur : this.zoneCur
   }
   isAlive(id: string) {
     return this.alive.has(id)
