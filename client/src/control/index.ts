@@ -594,6 +594,13 @@ export default class Control {
     this.useItem()
   }
 
+  /** look this way at once (yaw: 0 north, -PI / 2 east; pitch: up is positive), any turn under way dropped */
+  face(yaw: number, pitch: number) {
+    this.turnLeft = 0
+    turnEuler.set(Math.max(-1.4, Math.min(1.4, pitch)), yaw, 0, 'YXZ')
+    this.camera.quaternion.setFromEuler(turnEuler)
+  }
+
   /** touch aim assist: turn the view towards (x, y, z) over a moment */
   faceToward(x: number, y: number, z: number) {
     const p = this.camera.position

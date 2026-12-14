@@ -9,7 +9,7 @@ import {
 import { sanitizeEquipped, sanitizeProportions } from '../bloxity/equipped.ts'
 import { VoxelWorld, chunkKey, chunkOf, packChunkSet } from '../sim/voxel.ts'
 import { GameSession } from '../sim/session.ts'
-import { GEN_LATEST, GEN_VOID, findWorldSpawn, spawnSpot } from '../sim/worldgen.ts'
+import { GEN_LATEST, GEN_LAVA, GEN_VOID, findWorldSpawn, spawnSpot } from '../sim/worldgen.ts'
 import Inventory, { applyInvOp, type InvOp, type ItemStack } from '../sim/inventory.ts'
 import { ACT_MASK, CHUNK, EYE_HEIGHT, HEIGHT } from '../sim/constants.ts'
 import { mobFlags, mobVariant, type SimPlayer } from '../sim/mobs.ts'
@@ -1202,6 +1202,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.meta = { publicName: this.worldId }
     }
 
+    // Lava Survival: its worlds are a sea of lava with the rounds' islands in it (sim/worldgen.ts GEN_LAVA)
+    if (this.meta.mode === 'lava') gen = GEN_LAVA
     this.state.seed = seed
     this.state.gen = gen
     this.state.mode = this.creative ? 1 : gen === GEN_VOID ? 2 : this.meta.mode === 'lava' ? 3 : 0

@@ -1,9 +1,9 @@
 /**
- * The first-person hand: the player's own Boxity avatar right arm (its real mesh and skin / shirt
- * texture, frozen in its rest pose), seen from the lower right like in block games, holding the
- * selected item: blocks as a small cube with their atlas faces, everything else (tools, food,
- * plants) as a pixel sprite with depth. Swings when mining / placing / using, dips when the item
- * changes, bobs when walking, lags a little behind the view. Drawing a bow pulls it in to the middle
+ * The first-person hand: the selected item held at the lower right like in block games (the arm itself
+ * is not drawn, only what it holds: the user, 2026-12-14; an empty hand shows nothing): blocks as a small
+ * cube with their atlas faces, everything else (tools, food, plants) as a pixel sprite with depth. An
+ * arm in the avatar's proportions is still posed, undrawn: the item sits at its fist. Swings when mining /
+ * placing / using, dips when the item changes, bobs when walking, lags a little behind the view. Drawing a bow pulls it in to the middle
  * (it trembles at full draw), a shield comes up in front, food goes to the mouth and bobs with each
  * bite. The off hand's item (a shield, a torch...) shows at the lower left, raised when blocking.
  *
@@ -13,8 +13,7 @@
  * calls, a few hundred triangles; no allocation per frame (item meshes are built once per item and cached).
  */
 import * as THREE from 'three'
-import { RemoteAvatar, RIG_SCALE } from '../bloxity/avatar'
-import { boxity } from '../bloxity'
+import { RIG_SCALE } from '../bloxity/avatar'
 import { BLOCK_DEFS, FACE_TILES, LIGHT_EMIT, OPAQUE, RENDER, RENDER_CROSS, RENDER_TORCH, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE } from '../../../server/src/sim/blocks.ts'
 import { HEIGHT } from '../../../server/src/sim/constants.ts'
 import { getItem } from '../items'
@@ -36,7 +35,9 @@ export const HAND_POSE = {
   dir: [-0.38, 0.26, -1],
   roll: 0.6,
   scale: 0.8,
-  block: { pos: [0.31, -0.27, -0.76], rot: [0.45, 0.75, 0.12], size: 0.23 },
+  // (no arm is drawn: the item sits low in the corner, running off the screen's edges as if held from
+  // just under it, never floating with a gap round it: the user, 2026-12-14)
+  block: { pos: [0.5, -0.4, -0.74], rot: [0.45, 0.75, 0.12], size: 0.27 },
   /**
    * tools, food, ingots...: gripped in the fist. `grip` is the point of the sprite held (a tool's
    * handle end: its lower left), `at` nudges it from the fist (blocks), rot turns it ('YXZ'); `pos` is
@@ -44,7 +45,7 @@ export const HAND_POSE = {
    */
   // turned well round (about 80 degrees) so the tool reaches forward out of the fist and shows its
   // side and depth, like the classic held tool (a face-on sprite looked pasted onto the hand)
-  flat: { pos: [0.27, -0.24, -0.64], rot: [0.15, -1.4, 0.95], size: 0.5, grip: [-0.3, -0.3], at: [0, 0, 0] }
+  flat: { pos: [0.27, -0.24, -0.64], rot: [0.15, -1.4, 0.95], size: 0.5, grip: [-0.3, -0.3], at: [0.12, -0.1, 0] }
 }
 /** items that face forward instead (a shield, a bow): seen edge-on they are a thin line */
 const FLAT_ROT: Record<string, [number, number, number]> = { shield: [-0.3, -0.75, 0.8], bow: [-0.15, -0.95, 0.65] }
@@ -70,7 +71,7 @@ const CHOP_AXIS = new THREE.Vector3(1, 0, -0.3).normalize()
 const SWING_PITCH = 1.0
 const SWING_IN = 0.13
 const EQUIP_TIME = 0.18
-/** default arm when the avatar is not loaded (yet): skin and a sleeve */
+/** the (undrawn) arm's colours: skin and a sleeve */
 const SKIN = 0xc69067
 const SLEEVE = 0x4d8fd6
 /** leaf / grass tints for held blocks (as in the inventory icons) */
@@ -133,9 +134,6 @@ export default class FirstPersonHand {
   private arm: THREE.Mesh | null = null
   /** the arm's length (mesh units, before its scale) */
   private armLen = 0.15
-  private avatar: RemoteAvatar | null = null
-  private avatarRoot = new THREE.Group()
-  private armFromAvatar = false
   private item: Item | null = null
   private heldId: string | null = null
   private items = new Map<string, Item | null>()
@@ -157,8 +155,6 @@ export default class FirstPersonHand {
   private exposure = 1
   private exposureTarget = 1
   private lightTimer = 0
-  private lookTimer = 0
-  private lookKey = ''
   /** 1 on wide screens, less on narrow ones (applyPose) */
   private fit = 1
 
@@ -173,10 +169,9 @@ export default class FirstPersonHand {
     this.offRoot.add(this.offHolder)
     this.pivot.add(this.armHolder, this.itemHolder)
     this.applyPose()
-    this.setArm(this.boxArm(), false)
-    this.refreshLook()
-    boxity.onAvatar.on(() => this.refreshLook())
-    boxity.onProportions.on(() => this.refreshLook())
+    this.setArm(this.boxArm())
+    // only the held item is drawn: the arm is the measure of where the fist is
+    this.armHolder.visible = false
   }
 
   /** place the arm and the held item from HAND_POSE (also after tuning it) */
@@ -293,11 +288,11 @@ export default class FirstPersonHand {
     return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true }))
   }
 
-  private setArm(mesh: THREE.Mesh, fromAvatar: boolean) {
+  private setArm(mesh: THREE.Mesh) {
     if (this.arm) {
       this.armHolder.remove(this.arm)
       this.arm.geometry.dispose()
-      if (!this.armFromAvatar) (this.arm.material as THREE.Material).dispose()
+      ;(this.arm.material as THREE.Material).dispose()
     }
     mesh.scale.setScalar(this.pose.scale * (0.6 + 0.4 * this.fit))
     mesh.frustumCulled = false
@@ -305,52 +300,7 @@ export default class FirstPersonHand {
     mesh.geometry.computeBoundingBox()
     this.armLen = -(mesh.geometry.boundingBox?.min.y ?? -0.15)
     this.arm = mesh
-    this.armFromAvatar = fromAvatar
     this.armHolder.add(mesh)
-  }
-
-  /**
-   * Build the player's own avatar off screen and take its right arm: the arm part's mesh (in its
-   * rest pose) with the avatar's skin texture (skin, shirt sleeve...). Re-done when the look changes.
-   */
-  private refreshLook() {
-    const equipped = boxity.getEquipped()
-    const proportions = boxity.getProportions()
-    const key = JSON.stringify([equipped, proportions])
-    if (key === this.lookKey) return
-    this.lookKey = key
-    this.avatar?.dispose()
-    this.avatar = new RemoteAvatar(this.avatarRoot)
-    this.avatar.setLook(equipped, proportions)
-    this.lookTimer = 0
-  }
-
-  /** once the off-screen avatar has its arm and texture, copy them (checked a few times a second) */
-  private pickArm() {
-    const model = this.avatar?.model
-    if (!model) return false
-    let arm: THREE.Mesh | null = null
-    model.traverse(o => {
-      const m = o as THREE.Mesh
-      if (!arm && m.isMesh && /arm_?r$|armr|right_?arm/i.test(m.name)) arm = m
-    })
-    const src = arm as THREE.Mesh | null
-    if (!src) return false
-    const mat = (Array.isArray(src.material) ? src.material[0] : src.material) as THREE.MeshLambertMaterial
-    const tex = mat?.map
-    if (!tex || !tex.image) return false
-    const g = src.geometry.clone()
-    for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name)
-    g.computeBoundingBox()
-    const bb = g.boundingBox!
-    // shoulder (top centre) to the origin, rig units to the game's
-    g.translate(-(bb.min.x + bb.max.x) / 2, -bb.max.y, -(bb.min.z + bb.max.z) / 2)
-    g.scale(RIG_SCALE, RIG_SCALE, RIG_SCALE)
-    g.computeVertexNormals()
-    this.setArm(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex })), true)
-    // the held item moves to the new arm's fist
-    this.applyPose()
-    return true
   }
 
   // ------------------------------------------------------------ held item
@@ -598,11 +548,6 @@ export default class FirstPersonHand {
     this.root.visible = s.visible
     this.offRoot.visible = s.visible
     if (!s.visible) return
-    // the avatar's arm arrives a moment after its look
-    if (this.avatar && !this.armFromAvatar && (this.lookTimer += dt) > 0.25) {
-      this.lookTimer = 0
-      this.pickArm()
-    }
     this.setHeld(s.heldId)
     this.setOff(s.offId)
     if ((this.lightTimer -= dt) <= 0) {

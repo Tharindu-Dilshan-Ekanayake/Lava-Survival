@@ -98,6 +98,10 @@ const setOneBlockHome = (worldId: string) => {
     // private mode: the account (signed in) still finds it
   }
 }
+/** Lava Survival's join steps on the loading screen (the bar moves on with them: UI.setJoinStatus) */
+const FINDING = 'Finding a lobby...'
+const JOINING = 'Joining the lobby...'
+const OPENING = 'Opening a new lobby...'
 /** a new shared One Block world's name (Quick Join makes one when every other is full) */
 const ONE_BLOCK_WORLD = 'One Block Skies'
 /** this browser has been told how One Block islands work (once) */
@@ -445,16 +449,8 @@ export default class UI {
     // multiplayer: the menu (Continue, My Worlds, Browse, Create, Join by Code, Join Friend)
     this.multiplayer?.addEventListener('click', () => this.openMultiplayer())
     this.quickJoinBtn?.addEventListener('click', () => void this.quickJoinFromTitle())
-    // Lava Survival: the play button is hidden (style.css); the line where it was says how the game's own
-    // join goes, and once the player has left, a tap anywhere on the title (not on a button) joins again
-    this.joinStatus.className = 'join-status hidden'
-    this.joinStatus.setAttribute('role', 'status')
-    this.quickJoinBtn?.before(this.joinStatus)
-    this.menu?.addEventListener('click', e => {
-      if (this.gameMode !== 'lava' || this.playing || this.autoJoinOn || !this.menu?.classList.contains('start')) return
-      if ((e.target as HTMLElement).closest('button, a, input, select, .player-badge')) return
-      this.autoJoin()
-    })
+    // Lava Survival has no title screen (style.css hides it): the loading screen says how the game's own join
+    // goes (autoJoin), and once the player has left, offers Play again
     this.clickPlay.className = 'click-play hidden'
     this.clickPlay.textContent = 'Click to play'
     document.body.appendChild(this.clickPlay)
@@ -505,9 +501,10 @@ export default class UI {
         code === CLOSE_AFK
           ? `You were idle${network.afkMinutes >= 1 ? ` for ${network.afkMinutes} minute${network.afkMinutes === 1 ? '' : 's'}` : ''}, so you left the ${place} to free your seat.`
           : `You joined this ${place} from another tab or device.`
-      // Lava Survival: the title says it (it has no menus); a connection lost any other way joins again by itself
+      // Lava Survival: the loading screen says it, with Play again; a connection lost any other way joins
+      // again by itself
       if (this.gameMode === 'lava') {
-        if (kicked) this.setJoinStatus(`${why} Tap anywhere to play again.`, true)
+        if (kicked) this.enterScreen.offer(why, 'Play again', () => this.autoJoin())
         else this.autoJoin()
         return
       }
@@ -1051,12 +1048,7 @@ export default class UI {
   privateBtn = document.querySelector('#private-server')
   /** the title's Quick Join: one tap into the busiest world of the chosen mode */
   quickJoinBtn = document.querySelector<HTMLButtonElement>('#quick-join')
-  /**
-   * Lava Survival's title has no play button: the game joins a match by itself (autoJoin) and this line,
-   * where the button was, says how it goes (after the player left: tap anywhere to play again)
-   */
-  private joinStatus = document.createElement('div')
-  /** the title joins by itself now (off once the player left or was sent away, until they tap) */
+  /** the game joins a lobby by itself now (off once the player left or was sent away, until Play again) */
   private autoJoinOn = false
   private autoJoinTimer = 0
   /** why the last try failed ("Server Offline"...), said again while the next one waits */
@@ -1216,14 +1208,14 @@ export default class UI {
     this.terrain.setRadius(this.realmRadius(this.chosenDistance))
   }
 
-  /** the screen over the land being made (entering a world, a long jump) */
+  /** the loading screen (index.html #boot): finding and joining a lobby, the land being made, a long jump, Play again */
   enterScreen: EnterScreen
 
-  /** put the player into the loaded world (terrain already started); title: the world's name for the entering screen */
-  private enterWorld(pos: Spawn, spawn: Spawn, title: string) {
+  /** put the player into the loaded world (terrain already started) */
+  private enterWorld(pos: Spawn, spawn: Spawn) {
     // the land round the player is made and drawn behind the entering screen (up already when the world
     // was chosen on this device; a multiplayer world: from here)
-    this.enterScreen.show(title)
+    this.enterScreen.show()
     this.spawn = spawn
     // the player's place first, and the land round it asked of the terrain worker at once: it generates
     // while the main thread builds the rest below (1.4 s on a slow phone that the worker used to sit out)
@@ -1283,7 +1275,7 @@ export default class UI {
       this.world.setJob(w?.job ?? null)
       this.bed = w?.bed ?? null
       const spawn = w?.spawn ?? findWorldSpawn(snap.seed, snap.gen)
-      this.enterWorld(w?.pos ?? spawn, spawn, w?.publicName || w?.world || 'Multiplayer')
+      this.enterWorld(w?.pos ?? spawn, spawn)
       if (w?.survival) this.control.survival.load(w.survival)
       // the world's game mode (creative: the server runs it so too) and difficulty (Peaceful: the server
       // keeps monsters out; here hunger stays full and health comes back); One Block: the player's island
@@ -1340,7 +1332,7 @@ export default class UI {
         boxity.screen('panel')
       } else if (this.quickFromTitle) {
         boxity.screen('menu')
-        this.quickSay(short)
+        this.quickSay(short, this.gameMode === 'lava')
       } else {
         boxity.screen('menu')
         if (button) {
@@ -1382,8 +1374,8 @@ export default class UI {
           ? 'Back to your island...'
           : this.gameMode === 'lava'
             ? pick.worldId
-              ? 'Joining a match...'
-              : 'Opening a new match...'
+              ? JOINING
+              : OPENING
             : pick.worldId
               ? `Joining ${pick.publicName || pick.worldId}...`
               : this.gameMode === 'oneblock'
@@ -1444,7 +1436,7 @@ export default class UI {
     const b = this.quickJoinBtn
     this.quickFromTitle = true
     if (b) b.disabled = true
-    this.quickSay(this.gameMode === 'lava' ? 'Finding a match...' : 'Finding a world...')
+    this.quickSay(this.gameMode === 'lava' ? FINDING : 'Finding a world...')
     boxity.screen('lobby')
     try {
       const r = await this.quickPlay()
@@ -1486,12 +1478,11 @@ export default class UI {
     void attempt()
   }
 
-  /** the title's line (Lava Survival): how the join goes, or why it did not; empty: none */
+  /** Lava Survival: how the join goes, or why it did not (bad), on the loading screen; the bar moves on with its steps */
   private setJoinStatus(text: string, bad = false) {
-    this.joinStatus.textContent = text
-    this.joinStatus.classList.toggle('bad', bad)
-    this.joinStatus.classList.toggle('hidden', !text)
-    if (bad && text) this.lastJoinError = text
+    if (!text) return
+    if (bad) this.lastJoinError = text
+    this.enterScreen.wait(text, bad, text === FINDING ? 0.5 : text === JOINING || text === OPENING ? 0.58 : -1)
   }
 
   /**
@@ -1615,7 +1606,7 @@ export default class UI {
   /** a new single player world (saved at once, so it shows in the list); difficulty: a Survival world's, for good */
   async createWorld(name: string, seedText: string, difficulty: Difficulty = 'normal') {
     // the entering screen first, on screen before the world is started (a slow phone's start takes a moment)
-    this.enterScreen.show(name)
+    this.enterScreen.show()
     await nextPaint()
     if (this.network.connected) this.network.leave()
     // dev tooling can pin the seed (window.__seed)
@@ -1641,7 +1632,7 @@ export default class UI {
     if (mode === 'creative') CREATIVE_HOTBAR.forEach((id, i) => getItem(id) && (this.control.inventory.slots[i] = { id, count: getItem(id)!.maxStack }))
     this.control.inventory.changed()
     const spawn = findWorldSpawn(seed, gen)
-    this.enterWorld(spawn, spawn, name)
+    this.enterWorld(spawn, spawn)
     void this.saveGame()
     // a second save once the view has loaded gives the world list a proper picture
     const id = this.current.id
@@ -1651,7 +1642,7 @@ export default class UI {
   /** play a saved world; false when it could not be read */
   async loadWorld(meta: WorldMeta) {
     // the entering screen at the tap, while the save is read; on screen before the world is started
-    this.enterScreen.show(meta.name)
+    this.enterScreen.show()
     // in the account only, or played on another device since: this device gets the account's copy first
     const remote = !!(meta as ListedWorld).remote
     if (remote || this.cloud.behind(meta)) {
@@ -1688,7 +1679,7 @@ export default class UI {
     this.peacefulHint()
     this.control.inventory.clear()
     this.control.inventory.load(d.inventory)
-    this.enterWorld(d.pos ?? findWorldSpawn(d.seed, gen), d.spawn ?? findWorldSpawn(d.seed, gen), meta.name)
+    this.enterWorld(d.pos ?? findWorldSpawn(d.seed, gen), d.spawn ?? findWorldSpawn(d.seed, gen))
     this.control.survival.load(d.survival)
     this.world.setCreative(modeOf(meta) === 'creative')
     this.dueFlyHint()
@@ -1998,6 +1989,8 @@ export default class UI {
     this.spawn = { x, y, z }
     this.control.respawn(x, y, z)
     this.world.spawnedAt(x, z)
+    // in the lobby, facing west: over the fountain and the pond to the game's name (server/src/rooms/lavaLobby.ts)
+    if (to === 'lobby') this.control.face(Math.PI / 2, 0.1)
     this.crossHair.classList.remove('hidden')
     if (to === 'arena' && !isMobile && !this.menuOpen) this.control.control.lock()
     return true
@@ -2145,7 +2138,7 @@ export default class UI {
     this.autoJoinOn = false
     clearTimeout(this.autoJoinTimer)
     this.clickPlay.classList.add('hidden')
-    if (this.gameMode === 'lava') this.setJoinStatus('You left the match. Tap anywhere to play again.')
+    if (this.gameMode === 'lava') this.enterScreen.offer('You left the match.', 'Play again', () => this.autoJoin())
     boxity.gameplayEnd()
     boxity.screen('menu')
   }

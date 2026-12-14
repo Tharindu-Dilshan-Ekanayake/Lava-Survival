@@ -93,7 +93,7 @@ import { BEACON_BASE, BEACON_EFFECTS, BEACON_NEEDS } from './content/data/drift.
 import { isRail, shapeRail } from './rails.ts'
 import { findRecipe } from './crafting.ts'
 import { EYE_HEIGHT } from './constants.ts'
-import { GEN_VOID, findSpawn, findWorldSpawn, structureLootAt, villageAt } from './worldgen.ts'
+import { GEN_LAVA, GEN_VOID, findSpawn, findWorldSpawn, structureLootAt, villageAt } from './worldgen.ts'
 import { VILLAGE_RADIUS } from './villages.ts'
 import { PROFESSIONS, nextLevelXp, offersOf, tradeDone, tradeList, tradePrice, type Offer } from './townsfolk.ts'
 import { LEVEL_XP } from './content/data/townsfolk.ts'
@@ -2588,7 +2588,7 @@ export class GameSession {
   /** (once a second) a player with an Ill Omen who walks into a village where folk live brings a raid on it */
   private omens() {
     const seed = this.world.seed
-    if ((this.world.genVersion ?? 1) < 3 || this.world.genVersion === GEN_VOID || seed === undefined) return
+    if ((this.world.genVersion ?? 1) < 3 || this.world.genVersion === GEN_VOID || this.world.genVersion === GEN_LAVA || seed === undefined) return
     for (const q of this.players) {
       if (q.dead) continue
       const inv = this.inventories(q.id)

@@ -1,11 +1,11 @@
 ---
-gameSlug: minebuild
-hostingId: minebuild
+gameSlug: lava-survival
+hostingId: lava-survival
 canDie: true
 hasScore: false
 gameplayAds: false
 screens: [menu, lobby, panel, gameplay]
-roomSize: 25
+roomSize: 15
 sdk: https://sdk.bloxity.io/legion-sdk.min.js
 ---
 
@@ -88,7 +88,7 @@ the design changes.
 
 ## Developer to-do
 
-Done: the game id is `minebuild` (`GAME_SLUG` and `HOSTING_ID` in
+Done: the game id is `lava-survival` (display name "Lava Survival"; `GAME_SLUG` and `HOSTING_ID` in
 `client/src/bloxity/index.ts`; the server takes `BLOXITY_GAME_ID`, which Legion
 injects, unless `BLOXITY_GAME_SLUG` is set). Legion also injects `MONGODB_URI`,
 so hosted worlds and players live in the shared database.
@@ -97,6 +97,6 @@ so hosted worlds and players live in the shared database.
    stage, `LEGION_DEPLOY_TOKEN_STAGE` (hosting.stage.bloxity.io). Never put a
    token in a file.
 2. Push to `dev` (dev channel) or `main` (prod channel).
-3. After the first run, make the GHCR package `minebuild-server` public once
-   (GitHub > Packages > minebuild-server > Package settings > Change visibility),
+3. After the first run, make the GHCR package `lava-survival-server` public once
+   (GitHub > Packages > lava-survival-server > Package settings > Change visibility),
    so Legion can pull it.

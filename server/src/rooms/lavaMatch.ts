@@ -6,9 +6,9 @@
  * mirrors what everyone sees into the room state (state.lava), and moves players between the lobby
  * island (built once, rooms/lavaLobby.ts) and the round's arena. Players waiting in the lobby may
  * build in its build zone only, with blocks given there (taken back when they walk out of it).
- * Meanwhile the next arena's land is generated; as the round starts it gets its size (fewer players,
- * less land) and its riches (ore rocks, shallow veins, trees where wood is short, loot chests:
- * rooms/lavaOres.ts).
+ * Meanwhile the next round's island is generated (96 x 96 every round: sim/worldgen.ts lavaIsland); as
+ * the round starts it gets its riches (ore rocks, shallow veins, trees where wood is short, loot chests:
+ * rooms/lavaOres.ts) and its red zone's stages (sim/lava.ts zonesFor).
  *
  * Messages to players:
  * - lava_go { x, y, z, to }   stand here (feet), back at full health: to 'arena' (the round starts) or 'lobby'
@@ -47,8 +47,6 @@ import {
   PVP_AT,
   arenaEditable,
   arenaFor,
-  arenaHalfFor,
-  borderAt,
   clockText,
   bountyOn,
   doubleOn,
@@ -60,9 +58,11 @@ import {
   lobbySpot,
   overLobby,
   pvpOn,
-  sizeArena,
+  zoneAt,
   zoneEditable,
-  type Arena
+  zonesFor,
+  type Arena,
+  type Zone
 } from '../sim/lava.ts'
 import { hash32 } from '../sim/random.ts'
 import { buildLobby, clearZone } from './lavaLobby.ts'
@@ -89,6 +89,9 @@ export type LavaHost = {
 /** server's own lava check: feet this deep for this long, and the browser is told to burn them down */
 const DEEP = 2.5
 const DEEP_SECONDS = 2
+/** the same, this far outside the red zone (the browser hurts the player from its edge), or off the island's square */
+const ZONE_SLACK = 6
+const ISLAND_SLACK = 12
 /** the round ends anyway this long after the lava reached its cap (nobody can stand above it) */
 const CAP_GRACE = 25
 /** the build zone is cleared this far into a round (everyone has left the lobby by then) */
@@ -144,8 +147,11 @@ export class LavaMatch {
   private deepFor = new Map<string, number>()
   private capAt = -1
   private boardSent = ''
-  /** the next arena's chunks still to generate (a few per step in the lobby; at its largest: its size comes with the round) */
+  /** the next arena's chunks still to generate (a few per step in the lobby) */
   private seeding: { chunks: [number, number][]; next: number } | null = null
+  /** the round's red zone: its stages (sim/lava.ts zonesFor) and where it is now (filled in place) */
+  private zones: Zone[] = []
+  private zoneNow: Zone = { x: 0, z: 0, half: 0 }
 
   /** the room just opened: the lobby island (once), then the first arena */
   start() {
@@ -283,7 +289,8 @@ export class LavaMatch {
       clearZone(this.lobby.x, this.lobby.z, (x, y, z) => this.host.world.getBlock(x, y, z), (x, y, z, id) => s.putBlock(x, y, z, id))
     }
     const level = lavaLevelAt(t, this.arena.base, this.arena.top, this.arena.cap)
-    const half = borderAt(t, this.arena.half)
+    const zone = zoneAt(t, this.zones, this.zoneNow)
+    const a = this.arena
     // the hot zone: a point every HOT_EVERY seconds to everyone standing in it
     if (hotOn(t)) {
       this.hotTimer += dt
@@ -295,12 +302,16 @@ export class LavaMatch {
         }
       }
     }
-    // the server's own check: deep in the lava, or far outside the border, for a while: burnt down
+    // the server's own check: deep in the lava (the sea round the island too), far outside the red zone
+    // or off the island's square, for a while: burnt down
     for (const id of this.alive) {
       const p = this.host.state.players.get(id)
       if (!p || p.dead) continue
       const feet = p.y - EYE_HEIGHT
-      const lost = feet < level - DEEP || !insideBorder(p.x, p.z, this.arena.cx, this.arena.cz, half + 6)
+      const lost =
+        feet < level - DEEP ||
+        !insideBorder(p.x, p.z, a.cx, a.cz, a.half + ISLAND_SLACK) ||
+        (zone !== null && !insideBorder(p.x, p.z, zone.x, zone.z, zone.half + ZONE_SLACK))
       const d = lost ? (this.deepFor.get(id) ?? 0) + dt : 0
       this.deepFor.set(id, d)
       if (d >= DEEP_SECONDS) {
@@ -412,11 +423,12 @@ export class LavaMatch {
   private begin() {
     const clients = this.host.clients()
     if (!clients.length) return
-    // the arena's land is generated (long before the countdown ends, as a rule); now its size, by the
-    // round's players, and its riches, before anyone gets there
+    // the island's land is generated (long before the countdown ends, as a rule); now its riches and
+    // its red zone, before anyone gets there
     if (this.seeding) this.seedStep(Infinity)
     this.round++
-    this.arena = sizeArena(this.host.seed, this.arena, arenaHalfFor(clients.length))
+    this.arena = arenaFor(this.host.seed, this.round)
+    this.zones = zonesFor(this.host.seed, this.arena, this.round)
     this.fillArena()
     this.phase = PHASE_ROUND
     this.t = 0
@@ -447,9 +459,14 @@ export class LavaMatch {
     const ls = this.ls
     ls.phase = PHASE_ROUND
     ls.round = this.round
+    ls.cx = this.arena.cx
+    ls.cz = this.arena.cz
+    ls.base = this.arena.base
     ls.half = this.arena.half
     ls.top = this.arena.top
     ls.cap = this.arena.cap
+    ls.hx = this.arena.cx
+    ls.hz = this.arena.cz
     ls.bounty = ''
     this.broadcast('lava_banner', { title: `ROUND ${this.round}`, sub: `Loot time! Raid the chests, mine the ore rocks, Quick Craft your gear. PvP at ${clockText(PVP_AT)}!` })
     this.publish()
@@ -503,10 +520,12 @@ export class LavaMatch {
     this.places.clear()
     this.inZone.clear()
     const next = this.round + 1
-    // the last arena's land and edits are dropped: nobody goes back there
+    // the last round's island, its land and edits, is dropped: nobody goes back there
     this.forgetArena()
-    this.arena = arenaFor(this.host.seed, next, this.host.gen)
-    this.seeding = { chunks: arenaChunks(this.arena.cx, this.arena.cz), next: 0 }
+    // the next round's island
+    this.arena = arenaFor(this.host.seed, next)
+    this.zones = []
+    this.seeding = { chunks: arenaChunks(this.arena.cx, this.arena.cz, this.arena.half), next: 0 }
     const ls = this.ls
     ls.phase = PHASE_LOBBY
     ls.round = this.round
@@ -543,8 +562,9 @@ export class LavaMatch {
   }
 
   /**
-   * the round's riches into its arena at the round's size (rooms/lavaOres.ts): ore rocks, veins, trees
-   * where wood is short, loot chests. One go of a few milliseconds as the round starts; nobody is there yet
+   * the round's riches into its arena (rooms/lavaOres.ts): ore rocks, veins, trees where wood is short,
+   * loot chests. One go (some 4,000 blocks, under 200 ms) as the round starts: hidden by everyone's move
+   * to the island, and nobody is there yet
    */
   private fillArena() {
     const w = this.host.world
@@ -561,12 +581,12 @@ export class LavaMatch {
     })
   }
 
-  /** drop the chunks (and their edits) of the arena just played: memory stays flat round after round */
+  /** drop the chunks (and their edits) of the last round's island: memory stays flat round after round */
   private forgetArena() {
     if (this.round === 0) return
-    const { cx, cz } = this.arena
+    const { cx, cz, half } = arenaFor(this.host.seed, this.round)
     const w = this.host.world
-    const r = ARENA_HALF + 32
+    const r = half + 32
     const x0 = Math.floor((cx - r) / 16)
     const x1 = Math.floor((cx + r) / 16)
     const z0 = Math.floor((cz - r) / 16)
@@ -620,11 +640,12 @@ export class LavaMatch {
     this.send(id, 'lava_banner', { title: 'BOUNTY ON YOU!', sub: 'Everyone can see where you are' })
   }
 
+  /** the hot zone: inside the red zone's third safe zone (still safe when the hot zone ends) */
   private pickHotZone() {
-    const { cx, cz } = this.arena
-    const span = this.arena.half - 16
-    this.ls.hx = Math.floor(cx + (Math.random() * 2 - 1) * span)
-    this.ls.hz = Math.floor(cz + (Math.random() * 2 - 1) * span)
+    const z = this.zones[3] ?? { x: this.arena.cx, z: this.arena.cz, half: HOT_HALF + 1 }
+    const span = Math.max(0, z.half - HOT_HALF - 1)
+    this.ls.hx = Math.floor(z.x + (Math.random() * 2 - 1) * span)
+    this.ls.hz = Math.floor(z.z + (Math.random() * 2 - 1) * span)
   }
 
   private give(id: string, n: number, why: string) {

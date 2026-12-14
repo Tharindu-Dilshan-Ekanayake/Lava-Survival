@@ -16,6 +16,7 @@ import Audio from './audio'
 import Network, { preloadMultiplayer } from './network'
 import { startOnlineCount } from './network/online'
 import FirstPersonHand, { type HandState } from './hand'
+import ThirdPerson, { type SelfState } from './player/thirdPerson'
 import BlockParticles from './particles'
 import Drips from './world/drips'
 import Beams from './beams'
@@ -24,7 +25,7 @@ import GhostEdge from './ghostEdge'
 import type { EffectName } from './audio/effects'
 import { isCinder } from '../../server/src/sim/cinder.ts'
 import { isDrift } from '../../server/src/sim/drift.ts'
-import { OPAQUE } from '../../server/src/sim/blocks.ts'
+import { OPAQUE, SOLID } from '../../server/src/sim/blocks.ts'
 import { ACT_BOW, ACT_EAT, ACT_GUARD, ACT_HURT, ACT_MINE, ACT_SIT, ACT_SNEAK, ACT_SPRINT, HEIGHT, SEA_LEVEL } from '../../server/src/sim/constants.ts'
 import { daylight, isDaytime } from '../../server/src/sim/time.ts'
 import GameWorld from './world'
@@ -36,7 +37,6 @@ import { options } from './ui/options/store'
 // the UI font: Pixelify Sans (SIL Open Font License 1.1), ~8 KB woff2 for Latin
 import '@fontsource/pixelify-sans/400.css'
 import './style.css'
-import { paintTitleBackground, showTitlePhoto } from './ui/titlebg'
 import { frameClock, isMobile } from './utils'
 import { stepKindOf } from './audio/underfoot'
 import Achievements from './achievements'
@@ -56,10 +56,8 @@ import { stageInfo } from '../../server/src/sim/oneblock.ts'
 
 // boot timeline (performance marks 'mb:*': read by the load-time test; a handful, once)
 performance.mark('mb:main')
-// the title picture: a still photo of the most beautiful spot in the world (the game's own render);
-// the smaller one on phones, LOW and small screens. (The picture painted in code for while it downloads
-// is painted after the menu first shows, and only if the photo is not in by then)
-showTitlePhoto(isMobile || quality.get().name === 'LOW' || Math.max(screen.width, screen.height) * devicePixelRatio < 1500)
+// (no title screen: the loading screen stays until the player stands in a lobby, so the title's photo is
+// never fetched)
 // block item icons: drawn from the atlas when first shown (none at boot)
 setBlockIconPainter(blockIcon)
 
@@ -82,7 +80,7 @@ const sdkArrived = () => {
   const w = window as unknown as { __sdkLoad?: Promise<boolean> }
   return Promise.race([w.__sdkLoad ?? Promise.resolve(false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 15000))])
 }
-bootStep('Starting engine...', 75)
+bootStep('Starting the engine...', 30)
 // boot yields to the browser between its big steps: the loading bar moves, and the terrain worker
 // (which can only start loading once the page yields) generates the title world while the menu is built
 const nextTask = () => new Promise<void>(resolve => setTimeout(resolve, 0))
@@ -114,14 +112,14 @@ const terrain = new VoxelTerrain(scene, camera)
 await sdkArrived()
 boxity.init()
 boxity.loadingStep('Preparing the world...')
-bootStep('Preparing the world...', 85)
+bootStep('Preparing the world...', 38)
 const sky = new Sky(scene, camera, core.ambient, core.sun)
 // rain, snow and thunderstorms (one draw call for all the drops; the same weather for everyone of a world)
 const weather = new Weather(scene, camera)
 weather.onStrike = distance => audio.thunder(distance)
 const control = new Control(scene, camera, player, terrain, audio)
 
-// the title screen shows a still photo (above). The live world behind the menu that the photo was
+// (no title screen in Lava Survival: above). The live world behind the old title menu that its photo was
 // taken from is dev tooling only now (?titleworld=1: re-taking the photo, A/B checks): in a real
 // game nothing is generated or drawn until a world is entered.
 const liveTitle = import.meta.env.DEV && new URLSearchParams(location.search).has('titleworld')
@@ -138,8 +136,8 @@ const network = new Network(scene, camera)
 // blocks, mobs, items, furnaces: server rules online, the same rules locally offline
 const world = new GameWorld(scene, camera, terrain, control, network)
 
-boxity.loadingStep('Preparing menu...')
-bootStep('Preparing menu...', 95)
+boxity.loadingStep('Getting ready...')
+bootStep('Getting ready...', 45)
 const ui = new UI(terrain, control, network, world, renderer)
 performance.mark('mb:ui')
 
@@ -152,9 +150,25 @@ const lava = new LavaMode(scene, control, {
   }
 })
 network.onRoom = room => lava.attach(room)
+// into a match's lobby (the loading screen fading): facing west, over the plaza's fountain and the pond
+// to the game's name (server/src/rooms/lavaLobby.ts)
+ui.enterScreen.onDone = () => {
+  if (lava.inLobby) control.face(Math.PI / 2, 0.1)
+}
 
 // the first-person hand: the avatar's own arm and the held item, drawn over the world
 const hand = new FirstPersonHand(renderer, (x, y, z) => terrain.getBlock(x, y, z), camera)
+// Lava Survival's lobby: the player sees their own avatar from behind (the arena is first person)
+const thirdPerson = new ThirdPerson(
+  scene,
+  camera,
+  (x, y, z) => {
+    const id = terrain.getBlock(Math.floor(x), Math.floor(y), Math.floor(z))
+    return SOLID[id] === 1 || OPAQUE[id] === 1
+  },
+  ui.crossHair
+)
+const selfState: SelfState = { x: 0, y: 0, z: 0, speed: 0, act: 0, swing: 0, held: '', off: '', alive: true }
 scene.add(hand.anchor)
 // other players hold the same item models as the first-person hand
 setHeldModels(id => hand.heldModel(id))
@@ -689,7 +703,7 @@ boxity.onUser.on(() => void network.onUserChanged())
 
 // dev-only handle for local tooling (perf readouts, headless tests); stripped from production builds
 if (import.meta.env.DEV) {
-  ;(window as unknown as { __game: unknown }).__game = { renderer, scene, camera, terrain, control, network, ui, world, sky, weather, quality, hand, titleWorld, boxity, options }
+  ;(window as unknown as { __game: unknown }).__game = { renderer, scene, camera, terrain, control, network, ui, world, sky, weather, quality, hand, thirdPerson, lava, titleWorld, boxity, options }
 }
 
 let loadingEnded = false
@@ -802,18 +816,6 @@ let lastTick = 0
   const screenOpen = ui.anyScreenOpen()
   // One Block: the words over the island's block follow it on screen
   ui.oneBlock.holo.update(camera, now, ui.playing && !screenOpen && !ui.menuOpen, ui.oneBlock.bannerUp)
-  handState.visible = ui.playing && !control.survival.dead && !ui.sleeping && !screenOpen
-  handState.heldId = control.inventory.held?.id ?? null
-  handState.mining = control.mining
-  handState.speed = Math.hypot(b.vx, b.vz)
-  handState.onGround = b.onGround
-  handState.yaw = camera.rotation.y
-  handState.pitch = camera.rotation.x
-  handState.use = control.using
-  handState.useTime = control.useTime
-  handState.draw = control.bowDraw
-  handState.offId = control.inventory.offhand?.id ?? null
-  hand.update(delta, handState)
   // what others see this player doing (sent with the position)
   network.act =
     (control.keys.sneak ? ACT_SNEAK : 0) |
@@ -824,13 +826,38 @@ let lastTick = 0
     (control.using === 'shield' ? ACT_GUARD : 0) |
     (control.sitting ? ACT_SIT : 0) |
     (control.survival.hurtFlash ? ACT_HURT : 0)
+  // the lobby: the player sees themselves from behind (their avatar doing what the others see), the
+  // frame drawn from that camera; elsewhere first person
+  selfState.x = b.x
+  selfState.y = b.y
+  selfState.z = b.z
+  selfState.speed = Math.hypot(b.vx, b.vz)
+  selfState.act = network.act
+  selfState.swing = network.swings
+  selfState.held = control.inventory.held?.id ?? ''
+  selfState.off = control.inventory.offhand?.id ?? ''
+  selfState.alive = !control.survival.dead
+  const view = thirdPerson.update(delta, now, ui.playing && lava.inLobby && !control.survival.dead, selfState)
+  // the first-person hand: only what it holds (no arm), and not while the player sees themselves
+  handState.visible = ui.playing && !control.survival.dead && !ui.sleeping && !screenOpen && !thirdPerson.active
+  handState.heldId = control.inventory.held?.id ?? null
+  handState.mining = control.mining
+  handState.speed = selfState.speed
+  handState.onGround = b.onGround
+  handState.yaw = camera.rotation.y
+  handState.pitch = camera.rotation.x
+  handState.use = control.using
+  handState.useTime = control.useTime
+  handState.draw = control.bowDraw
+  handState.offId = control.inventory.offhand?.id ?? null
+  hand.update(delta, handState)
 
   renderer.info.reset()
-  // on the title (no world, no live title world) there is nothing to draw behind the photo
+  // not in a world yet (the loading screen up, no live title world): nothing to draw
   const idleTitle = !ui.playing && !terrain.active && !titleWorld?.active
   // the hand is drawn in the same pass, last (one render call a frame)
   hand.prepare()
-  if (!idleTitle) renderer.render(scene, camera)
+  if (!idleTitle) renderer.render(scene, view)
   if (ui.playing) network.remotePlayers.drawn(renderer.info.render.calls, renderer.info.render.triangles)
   guardTriangles(delta)
   // the world-entering screen: away once the land round the player is drawn (counted in drawn frames)
@@ -845,9 +872,6 @@ let lastTick = 0
     // the sound system once the menu is up (the browser's audio engine held the menu back about 0.4 s
     // on a slow phone, and it stays silent until the first tap anyway; a tap before this makes it)
     setTimeout(() => audio.start(), 1000)
-    // the painted title picture, for a slow line or offline: a quarter second on a slow phone, so only if
-    // the photo (asked for at boot, 68 KB) is still not in a moment after the menu shows
-    setTimeout(() => document.body.classList.contains('title-photo') || paintTitleBackground(), 1200)
     // the icons and creature models nobody has shown yet: built in idle moments once the title has settled
     // in the menus (title, pause); in play only when a frame leaves plenty of idle time (a fast
     // computer): one model or a few icons take longer than a frame on a slow phone
@@ -875,7 +899,8 @@ let lastTick = 0
     }
     boxity.loadingEnd()
     bootDone()
-    // Lava Survival: no play button, the game joins a match by itself (a ?roomId= link joins its own room)
-    if (!new URLSearchParams(location.search).get('roomId')) ui.autoJoin()
+    // Lava Survival: no title screen, the game joins a lobby by itself, the loading screen saying how it goes
+    // (a ?roomId= link joins its own room first: autoJoin waits for it, and finds another if it fails)
+    ui.autoJoin()
   }
 })()

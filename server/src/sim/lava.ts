@@ -4,32 +4,29 @@
  *
  * A match is a loop of rounds. Players wait on the lobby island, a patch of grass floating high over
  * the sea (with a bridge to the build zone, where anyone waiting gets free blocks to practise
- * building); the round starts and they are sent to a square of fresh terrain (48 x 48 to 80 x 80,
- * by how many play: arenaHalfFor) with empty hands. They punch trees, mine the ore rocks and shallow veins put in for the round (iron, gold,
- * diamonds, dropped as metal ready to craft: rooms/lavaOres.ts), gear up and build up while the lava
- * climbs from sea level. Fighting opens after a while, then the events come one after another (bounty, double points, hot zone,
- * shrinking border) and at last the final flood, which rises until nobody is left. The last player
- * standing wins; everyone goes back to the lobby for the next round.
+ * building); the round starts and they are sent to an island in a sea of lava (96 x 96, whoever plays)
+ * with empty hands. They punch trees, mine the ore rocks and shallow veins put in for the round (iron,
+ * gold, diamonds, dropped as metal ready to craft: rooms/lavaOres.ts), gear up and build up while the
+ * lava climbs from sea level. Fighting opens after 2 minutes of looting (PVP_AT) and the red
+ * zone comes up round the island's edge, closing in stage by stage to a small safe zone somewhere on it
+ * (zonesFor); the events come one after another (bounty, double points, hot zone) and at last the final
+ * flood, which rises until nobody is left. Whoever dies drops all they carry. The last player standing
+ * wins; everyone goes back to the lobby for the next round.
  *
- * Each round is played somewhere new in the same seeded world (arenaFor: round n, a spot far east of
- * the last one), so no terrain has to be reset or sent: the browser generates it like any other land.
- * The lobby stays where it is for the whole match (lobbyPlace), far from every arena.
+ * Each round is played somewhere new in the same seeded world (arenaFor: round n, an island far east of
+ * the last one: sim/worldgen.ts lavaIsland), so no terrain has to be reset or sent: the browser
+ * generates it like any other land. The lobby stays where it is for the whole match (lobbyPlace), far
+ * from every arena.
  *
  * The lava is not blocks: it is a level (lavaLevelAt), drawn as one sheet. Anyone whose feet are
  * under it burns (client survival), and the server takes out anyone left deep in it.
  */
 import { HEIGHT, SEA_LEVEL } from './constants.ts'
-import { BIOME, biomeAt, terrainHeight } from './worldgen.ts'
+import { hash32 } from './random.ts'
+import { LAVA_HALF, LAVA_STRIPS, islandDepth, lavaIsland, terrainHeight } from './worldgen.ts'
 
-/** half the arena's side at the start, at its largest (80 x 80: a full room; arenaHalfFor) */
-export const ARENA_HALF = 40
-/** the border's half side once it has shrunk */
-export const BORDER_MIN = 8
-/** arenas of following rounds are this far apart (always past every view distance) */
-export const ARENA_GAP = 1024
-/** where the first arena is looked for (kept clear of the realms at x / z >= 393216) */
-const ARENA_ORIGIN_X = 6144
-const ARENA_ORIGIN_Z = -6144
+/** half the arena's side (96 x 96, every round: the user, 2026-12-14) */
+export const ARENA_HALF: number = LAVA_HALF
 /** the flood stops this far over the climb's top (Arena.cap) */
 const CAP_OVER_TOP = 10
 
@@ -39,25 +36,23 @@ export const PHASE_LOBBY = 0
 export const PHASE_ROUND = 1
 export const PHASE_END = 2
 
-/** lobby countdown, once at least MIN_PLAYERS wait */
+/** lobby countdown (the user, 2026-12-14: 20 seconds, alone too: a lone player practises against the lava) */
 export const LOBBY_SECONDS = 20
-/** a lone player still gets a round after this long (practice against the lava) */
-export const LOBBY_SOLO_SECONDS = 30
+export const LOBBY_SOLO_SECONDS = 20
 export const MIN_PLAYERS = 2
 /** results on screen before everyone goes up to the next lobby */
 export const END_SECONDS = 9
 
 /** seconds into the round */
 export const LAVA_START = 25
-export const PVP_AT = 150
+/** fighting opens (the user, 2026-12-14: 2 minutes to loot) */
+export const PVP_AT = 120
 export const BOUNTY_AT = 210
 export const BOUNTY_END = 300
 export const DOUBLE_AT = 300
 export const DOUBLE_END = 345
 export const HOT_AT = 360
 export const HOT_END = 420
-export const SHRINK_AT = 420
-export const SHRINK_END = 540
 export const FLOOD_AT = 510
 /** after the flood starts: one block every this many seconds */
 const FLOOD_STEP = 1.6
@@ -75,9 +70,9 @@ export const POINTS_WIN = 5
 export const HOT_HALF = 3
 
 /**
- * the arena of a round: its centre, its half side at the start (sizeArena: by the round's players),
- * the lava's start, the height it climbs to before the flood and the height the flood stops at
- * (nobody can stand over it: the highest block allowed is cap - 2)
+ * the arena of a round: its island's middle and half side (by the round's players), the lava's start,
+ * the height it climbs to before the flood and the height the flood stops at (nobody can stand over
+ * it: the highest block allowed is cap - 2)
  */
 export type Arena = { cx: number; cz: number; half: number; base: number; top: number; cap: number }
 
@@ -95,13 +90,6 @@ export const lavaLevelAt = (t: number, base: number, top: number, cap: number) =
   }
   const at = base + span * CLIMB_BEFORE_FLOOD
   return Math.min(cap, at + (t - FLOOD_AT) / FLOOD_STEP)
-}
-
-/** the border's half side at `t` (the arena's own half side until it shrinks) */
-export const borderAt = (t: number, half: number = ARENA_HALF) => {
-  if (t <= SHRINK_AT) return half
-  const f = Math.min(1, (t - SHRINK_AT) / (SHRINK_END - SHRINK_AT))
-  return half + (BORDER_MIN - half) * f
 }
 
 export const pvpOn = (t: number) => t >= PVP_AT
@@ -122,72 +110,135 @@ export const timelineLine = (t: number): { label: string; left: number } | null 
   return null
 }
 
-/** the moments that get a banner, in order (the server announces each once) */
+/** the moments that get a banner, in order (the server announces each once; the red zone's are ZONE_STAGES' starts) */
 export const ANNOUNCEMENTS: { at: number; title: string; sub: string }[] = [
   { at: LAVA_START, title: 'THE LAVA IS RISING!', sub: 'Gather blocks and build up' },
-  { at: PVP_AT, title: 'PVP IS NOW ENABLED!', sub: 'Kills are worth points' },
+  { at: PVP_AT, title: 'PVP IS NOW ENABLED!', sub: 'The red zone is up: the white wall shows the next safe zone' },
+  { at: 180, title: 'RED ZONE CLOSING!', sub: 'Get inside the safe zone' },
   { at: BOUNTY_AT, title: 'BOUNTY!', sub: 'The leader is marked: take them down for +3' },
+  { at: 270, title: 'RED ZONE CLOSING!', sub: 'Get inside the safe zone' },
   { at: DOUBLE_AT, title: 'DOUBLE POINTS!', sub: 'Kills are worth 2x for 45 seconds' },
   { at: HOT_AT, title: 'HOT ZONE!', sub: 'Stand in the gold square to earn points' },
-  { at: SHRINK_AT, title: 'BORDERS ARE SHRINKING!', sub: 'Stay inside the red wall' },
+  { at: 390, title: 'RED ZONE CLOSING!', sub: 'Get inside the safe zone' },
+  { at: 460, title: 'FINAL ZONE!', sub: 'The last safe spot: hold it' },
   { at: FLOOD_AT, title: 'FINAL FLOOD!', sub: 'Build up and survive!' }
 ]
 
-// ------------------------------------------------------------------ arenas
+// ------------------------------------------------------------------ the red zone
 
-const WET = new Set<number>([BIOME.ocean, BIOME.beach, BIOME.marsh])
+/*
+ * The red zone (the user, 2026-12-14): none while everyone loots and mines (the lava sea is the map's
+ * edge then). When fighting opens it stands round the island's edge; then it closes in stages, each
+ * into a smaller safe zone somewhere inside the last (sometimes the middle, sometimes off to a side:
+ * the round's own, zonesFor), with a pause between, down to a small final zone before the flood.
+ * Outside it hurts (the browser: 2 a second; the server burns down anyone far outside).
+ */
+
+/** the zone comes up round the island's edge as fighting opens */
+export const ZONE_AT = PVP_AT
+/** each stage: closing from `from` to `to` seconds into a safe zone of `share` of the island's half side */
+export const ZONE_STAGES: readonly { from: number; to: number; share: number }[] = [
+  { from: 180, to: 240, share: 0.62 },
+  { from: 270, to: 330, share: 0.4 },
+  { from: 390, to: 440, share: 0.22 },
+  { from: 460, to: 500, share: 0 }
+]
+/** the final zone's half side (9 x 9) */
+export const ZONE_MIN = 4
+
+/** a zone: its middle (x, z: block edges) and half side */
+export type Zone = { x: number; z: number; half: number }
 
 /**
- * The arena of round `n`: the first spot east of round n's origin where the 80 x 80 square is
- * nearly all dry land, not too mountainous. The lava starts at sea level; it climbs to a little
- * over the highest ground before the flood. The same on the server and in the browser.
+ * The round's zones: [0] the island's edge, then each stage's safe zone, each inside the one before
+ * and on the island's land (a zone reaching off the coast is moved back toward the last one's middle).
+ * The same on the server and in the browser (from the seed and the round); worked out once a round.
  */
-export const arenaFor = (seed: number, n: number, gen: number): Arena => {
-  const ox = ARENA_ORIGIN_X + (n % 180) * ARENA_GAP
-  let best: Arena | null = null
-  let bestScore = -Infinity
-  for (let k = 0; k < 24; k++) {
-    const cx = ox + (k % 6) * 160
-    const cz = ARENA_ORIGIN_Z + Math.floor(k / 6) * 160
-    let dry = 0
-    let total = 0
-    let hi = 0
-    for (let dx = -ARENA_HALF; dx <= ARENA_HALF; dx += 8)
-      for (let dz = -ARENA_HALF; dz <= ARENA_HALF; dz += 8) {
-        const h = terrainHeight(seed, cx + dx, cz + dz)
-        total++
-        if (h > SEA_LEVEL + 1 && !WET.has(biomeAt(seed, cx + dx, cz + dz, gen))) dry++
-        hi = Math.max(hi, h)
-      }
-    const dryShare = dry / total
-    const rough = Math.max(0, hi - (SEA_LEVEL + 30))
-    const score = dryShare * 100 - rough * 3
-    if (score > bestScore) {
-      bestScore = score
-      const top = Math.min(HEIGHT - 32, hi + 5)
-      best = { cx, cz, half: ARENA_HALF, base: SEA_LEVEL - 1, top, cap: top + CAP_OVER_TOP }
+export const zonesFor = (seed: number, a: { cx: number; cz: number; half: number }, round: number): Zone[] => {
+  const salt = hash32((Math.floor(seed * 4294967296) >>> 0) ^ Math.imul(round + 1, 0x9e3779b9) ^ Math.imul(a.cx, 73856093) ^ Math.imul(a.cz, 19349663))
+  const zones: Zone[] = [{ x: a.cx, z: a.cz, half: a.half }]
+  const ashore = (x: number, z: number, half: number) => {
+    for (let k = 0; k < 8; k++) {
+      const px = k === 0 || k === 4 || k === 5 ? x - half : k === 1 || k === 6 || k === 7 ? x + half - 1 : x
+      const pz = k === 2 || k === 4 || k === 6 ? z - half : k === 3 || k === 5 || k === 7 ? z + half - 1 : z
+      if (islandDepth(seed, a, px, pz) < 1) return false
     }
-    if (dryShare >= 0.9 && rough === 0) break
+    return true
   }
-  return best!
+  for (let k = 1; k <= ZONE_STAGES.length; k++) {
+    const last = zones[k - 1]
+    // (each stage a little smaller than the last on the smallest island too: 10, 6, 5, 4 there)
+    const half = Math.max(ZONE_MIN + ZONE_STAGES.length - k, Math.round(a.half * ZONE_STAGES[k - 1].share))
+    const room = Math.max(0, last.half - half)
+    let x = last.x + Math.round(((hash32(salt + k * 2) / 4294967296) * 2 - 1) * room)
+    let z = last.z + Math.round(((hash32(salt + k * 2 + 1) / 4294967296) * 2 - 1) * room)
+    for (let n = 0; n < 64 && !ashore(x, z, half); n++) {
+      x += Math.sign(last.x - x)
+      z += Math.sign(last.z - z)
+    }
+    zones.push({ x, z, half })
+  }
+  return zones
 }
 
-/**
- * the arena's half side for a round of `players`: fewer players, less land (alone or 2-5: 48 x 48,
- * 6-10: 64 x 64, 11-15: 80 x 80), so a small round still runs into each other
- */
-export const arenaHalfFor = (players: number) => (players <= 5 ? 24 : players <= 10 ? 32 : ARENA_HALF)
+/** the red zone at `t` (into `out`; nothing allocated), or null: not up yet */
+export const zoneAt = (t: number, zones: readonly Zone[], out: Zone): Zone | null => {
+  if (t < ZONE_AT || zones.length <= ZONE_STAGES.length) return null
+  let k = 0
+  for (; k < ZONE_STAGES.length; k++) {
+    const s = ZONE_STAGES[k]
+    if (t < s.from) break
+    if (t < s.to) {
+      const f = (t - s.from) / (s.to - s.from)
+      const a = zones[k]
+      const b = zones[k + 1]
+      out.x = a.x + (b.x - a.x) * f
+      out.z = a.z + (b.z - a.z) * f
+      out.half = a.half + (b.half - a.half) * f
+      return out
+    }
+  }
+  const z = zones[k]
+  out.x = z.x
+  out.z = z.z
+  out.half = z.half
+  return out
+}
+
+/** the safe zone the red zone closes into next (an index into zonesFor's zones), or -1: none (not up yet, or final) */
+export const zoneNext = (t: number) => {
+  if (t < ZONE_AT) return -1
+  for (let k = 0; k < ZONE_STAGES.length; k++) if (t < ZONE_STAGES[k].to) return k + 1
+  return -1
+}
+
+/** the red zone is closing in now (every frame in the browser: a plain loop, nothing allocated) */
+export const zoneClosing = (t: number) => {
+  for (let k = 0; k < ZONE_STAGES.length; k++) if (t >= ZONE_STAGES[k].from && t < ZONE_STAGES[k].to) return true
+  return false
+}
+
+/** the sidebar's line for the zone: what it does next and how long, or null (not up yet) */
+export const zoneLine = (t: number): { label: string; left: number } | null => {
+  if (t < ZONE_AT) return null
+  for (const s of ZONE_STAGES) {
+    if (t < s.from) return { label: 'Zone closes in', left: s.from - t }
+    if (t < s.to) return { label: 'Zone closing', left: s.to - t }
+  }
+  return { label: 'Final zone', left: -1 }
+}
+
+// ------------------------------------------------------------------ arenas
 
 /**
- * The arena `a` (arenaFor: picked and generated at its largest) cut to `half` round its middle once
- * the round's players are known: the lava climbs to a little over the highest ground inside, the
- * flood stops a little over that. At ARENA_HALF it is arenaFor's own arena.
+ * The arena of round `n`: its island (sim/worldgen.ts lavaIsland, in strip n). The lava starts just
+ * under sea level; it climbs to a little over the highest ground before the flood. The same on the
+ * server and in the browser.
  */
-export const sizeArena = (seed: number, a: Arena, half: number): Arena => {
-  let hi = 0
-  for (let dx = -half; dx <= half; dx += 8) for (let dz = -half; dz <= half; dz += 8) hi = Math.max(hi, terrainHeight(seed, a.cx + dx, a.cz + dz))
-  const top = Math.min(HEIGHT - 32, hi + 5)
-  return { ...a, half, top, cap: top + CAP_OVER_TOP }
+export const arenaFor = (seed: number, n: number): Arena => {
+  const isle = lavaIsland(seed, n % LAVA_STRIPS)
+  const top = Math.min(HEIGHT - 32, isle.hi + 5)
+  return { cx: isle.cx, cz: isle.cz, half: isle.half, base: SEA_LEVEL - 1, top, cap: top + CAP_OVER_TOP }
 }
 
 /** inside the border (feet x, z) */
@@ -198,26 +249,30 @@ export const arenaEditable = (x: number, y: number, z: number, cx: number, cz: n
   // the highest block: standing on it, the feet are still under the capped lava
   y >= 1 && y <= cap - 2 && Math.abs(x + 0.5 - cx) <= half + 1 && Math.abs(z + 0.5 - cz) <= half + 1
 
-/** (x, z) near the arena: its lava and its border are there (players waiting in the lobby are far away) */
-export const nearArena = (x: number, z: number, cx: number, cz: number) => Math.abs(x - cx) < ARENA_HALF + 160 && Math.abs(z - cz) < ARENA_HALF + 160
+/**
+ * (x, z) near the lobby (lx, lz: its middle), its build zone and everything round them: a player not
+ * near it is at the round's island
+ */
+export const nearLobby = (x: number, z: number, lx: number, lz: number) => Math.abs(x - lx - 16) < 256 && Math.abs(z - lz) < 256
 
 // ------------------------------------------------------------------ the lobby island
 
 /*
- * The lobby is the same for the whole match: a grass island floating just under the clouds (y 112),
- * far from every arena, over the lowest land found (the sea, mostly). A plank bridge leads east from
- * its arch to the build zone, a flat island where everyone waiting gets free blocks to practise
- * building until the round starts (cleared each round). Places below are from the island's middle
- * (lx, lz), which lobbyPlace finds (the server builds it: rooms/lavaLobby.ts).
+ * The lobby is the same for the whole match: a grass island floating under the clouds (y 96), far
+ * from every arena, over the lowest land found (the sea, mostly), with a plaza and a fountain in its
+ * middle where everyone waits. A plank bridge leads east from its arch to the build zone, a flat island
+ * where everyone waiting gets free blocks to practise building until the round starts (cleared each
+ * round). Places below are from the island's middle (lx, lz), which lobbyPlace finds (the server
+ * builds it: rooms/lavaLobby.ts).
  */
 
 /** the lobby's grass (the island, the bridge and the build zone's floor are all at this height) */
 export const LOBBY_Y = 96
 /** the arch on the island's east edge, where the bridge to the build zone starts */
-export const ARCH_X = 14
+export const ARCH_X = 19
 /** the build zone: its west edge (the arch back to the lobby), its east edge, its half width */
-export const ZONE_X0 = 30
-export const ZONE_X1 = 52
+export const ZONE_X0 = 33
+export const ZONE_X1 = 55
 export const ZONE_HALF = 11
 /** blocks may be put up to this far over the build zone's floor (still under the clouds) */
 export const ZONE_TOP = 12
@@ -245,7 +300,7 @@ export const lobbyPlace = (seed: number) => {
 }
 
 /** (feet x, z) over the lobby island, the bridge or the build zone (with some room round them) */
-export const overLobby = (x: number, z: number, lx: number, lz: number) => x > lx - 26 && x < lx + ZONE_X1 + 8 && Math.abs(z - lz - 0.5) < 26
+export const overLobby = (x: number, z: number, lx: number, lz: number) => x > lx - 28 && x < lx + ZONE_X1 + 8 && Math.abs(z - lz - 0.5) < 28
 
 /** (feet) in the build zone, its arch included: free blocks while there */
 export const inBuildZone = (x: number, y: number, z: number, lx: number, lz: number) =>
@@ -255,10 +310,10 @@ export const inBuildZone = (x: number, y: number, z: number, lx: number, lz: num
 export const zoneEditable = (x: number, y: number, z: number, lx: number, lz: number) =>
   x >= lx + ZONE_X0 + 2 && x < lx + ZONE_X1 && Math.abs(z - lz) < ZONE_HALF && y > LOBBY_Y && y <= LOBBY_Y + ZONE_TOP
 
-/** a player's spot in the lobby (feet), spread round the island's middle */
+/** a player's spot in the lobby (feet), spread over the plaza round the fountain (rooms/lavaLobby.ts: clear of its rim, lamps and benches) */
 export const lobbySpot = (lx: number, lz: number, i: number) => {
   const turn = i * 2.399963
-  const r = 1.5 + (i % 5) * 0.9
+  const r = 4.3 + (i % 4) * 0.7
   return { x: lx + 0.5 + Math.cos(turn) * r, y: LOBBY_Y + 1, z: lz + 0.5 + Math.sin(turn) * r }
 }
 

@@ -19,7 +19,7 @@ import { B, LIQUID, LOGS, chestFacing } from '../sim/blocks.ts'
 import { CHUNK } from '../sim/constants.ts'
 import { WOODS } from '../sim/content/index.ts'
 import type { WoodData } from '../sim/content/types.ts'
-import { ARENA_HALF, PVP_AT, lavaLevelAt, type Arena } from '../sim/lava.ts'
+import { ARENA_HALF, lavaLevelAt, type Arena } from '../sim/lava.ts'
 import { hash32, rng } from '../sim/random.ts'
 import { buildTree } from '../sim/trees.ts'
 
@@ -35,15 +35,19 @@ export type ArenaWorld = {
   stock(x: number, y: number, z: number, table: string): void
 }
 
-/** a round's veins: how many of each ore, their size, and how deep under the surface each starts */
+/**
+ * a round's veins on its island (96 x 96): how many of each ore, their size, and how deep under the
+ * surface each starts (the user, 2026-12-14: everything quick to find and easy to mine: shallow, a few
+ * blocks down at most, as thick on the ground as on the 64 x 64 island before)
+ */
 const VEINS: { ore: number; count: number; size: [number, number]; depth: [number, number] }[] = [
-  { ore: B.iron_ore, count: 90, size: [3, 6], depth: [1, 6] },
-  { ore: B.coal_ore, count: 40, size: [4, 7], depth: [1, 5] },
-  { ore: B.gold_ore, count: 24, size: [3, 5], depth: [2, 6] },
-  { ore: B.diamond_ore, count: 18, size: [2, 4], depth: [2, 6] }
+  { ore: B.iron_ore, count: 200, size: [3, 6], depth: [1, 4] },
+  { ore: B.coal_ore, count: 90, size: [4, 7], depth: [1, 3] },
+  { ore: B.gold_ore, count: 54, size: [3, 5], depth: [1, 4] },
+  { ore: B.diamond_ore, count: 40, size: [2, 4], depth: [2, 5] }
 ]
-/** ore rocks per round, at least this far apart (middle to middle) */
-const ROCKS = 18
+/** ore rocks per round, at least this far apart (middle to middle): one in sight from anywhere on the island */
+const ROCKS = 58
 const ROCK_GAP = 9
 /** the kinds of rock (by weight): the ore on top, and each other block's chance of being each ore */
 const ROCK_KINDS: { weight: number; main: number; mix: [number, number][] }[] = [
@@ -67,10 +71,10 @@ const HOST = new Set<number>([B.dirt, B.stone, B.sand, B.red_sand, B.gravel, B.s
  * wood: an arena with fewer logs than this (trunks over the ground) gets trees planted until it has
  * them. A full room of 15 needs some 45 logs for its tools alone, and the trees are fought over.
  */
-const WOOD_TARGET = 120
+const WOOD_TARGET = 270
 /** planted trees: at least this far apart (trunk to trunk), at most this many */
 const TREE_GAP = 5
-const TREES_MAX = 32
+const TREES_MAX = 72
 /** the tree planted on a biome's land (sand always gets palms, snow spruces; anything else oaks) */
 const BIOME_WOOD: Record<string, string> = {
   glacier: 'spruce', snowy: 'spruce', peaks: 'spruce', mountains: 'spruce', redwood_grove: 'spruce',
@@ -82,24 +86,27 @@ const WOOD_BY_ID = new Map<string, WoodData>(WOODS.map(w => [w.id, w]))
 const woodFor = (biome: string, soil: number) =>
   WOOD_BY_ID.get(soil === B.sand || soil === B.red_sand ? 'palm' : soil === B.snow_block || soil === B.snowy_grass ? 'spruce' : (BIOME_WOOD[biome] ?? 'oak')) ?? WOODS[0]
 
-/** loot chests per round, at least this far apart; what they hold (content/data/loot.ts) */
-const CHESTS = 8
+/** loot chests per round (one for each player of a full room), at least this far apart; what they hold (content/data/loot.ts) */
+const CHESTS = 15
 const CHEST_GAP = 16
 export const ARENA_LOOT = 'chests/lava_arena'
 
-/**
- * the chunks the riches read and write (the match generates them ahead, a few per step): the arena at
- * its largest, as its size is the round's (by its players) and only known once the round starts
- */
-export const arenaChunks = (cx: number, cz: number) => {
+/** the chunks of an island's square (the match generates them ahead, a few per step), which the riches read and write */
+export const arenaChunks = (cx: number, cz: number, half: number = ARENA_HALF) => {
   const out: [number, number][] = []
-  for (let x = Math.floor((cx - ARENA_HALF) / CHUNK); x <= Math.floor((cx + ARENA_HALF - 1) / CHUNK); x++)
-    for (let z = Math.floor((cz - ARENA_HALF) / CHUNK); z <= Math.floor((cz + ARENA_HALF - 1) / CHUNK); z++) out.push([x, z])
+  for (let x = Math.floor((cx - half) / CHUNK); x <= Math.floor((cx + half - 1) / CHUNK); x++)
+    for (let z = Math.floor((cz - half) / CHUNK); z <= Math.floor((cz + half - 1) / CHUNK); z++) out.push([x, z])
   return out
 }
 
-/** the lowest a vein's block may be: over the lava's height when fighting opens (so all of it can be dug before) */
-export const veinFloor = (a: Arena) => Math.ceil(lavaLevelAt(PVP_AT, a.base, a.top, a.cap)) + 1
+/**
+ * the riches stay over the lava until this far into the round, the middle of the loot time (2 minutes:
+ * sim/lava.ts PVP_AT; an island is low land by the sea: kept over the lava until fighting opens it would
+ * have little of them; the user, 2026-12-14: everything quick to find)
+ */
+const RICH_UNTIL = 60
+/** the lowest a vein's block (a rock's, a chest's, a planted tree's ground) may be */
+export const veinFloor = (a: Arena) => Math.ceil(lavaLevelAt(RICH_UNTIL, a.base, a.top, a.cap)) + 1
 
 const groundAt = (w: ArenaWorld, x: number, z: number) => {
   let y = w.top(x, z)
@@ -110,11 +117,9 @@ const groundAt = (w: ArenaWorld, x: number, z: number) => {
 /** Put the round's riches into its arena (its chunks generated already); `salt` picks the round's own layout. */
 export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
   const r = rng(salt)
-  // the square the riches go in: the arena inside its starting border (by the round's players). A
-  // smaller one gets fewer of everything, the same for each player (chests: fewer by its side only,
-  // so a small round still has a few to fight over)
+  // the square the riches go in: the island's (its coast is inside it, and the lava sea round it is
+  // never ground over the lava)
   const side = a.half * 2
-  const share = (a.half / ARENA_HALF) ** 2
   const x0 = a.cx - a.half
   const z0 = a.cz - a.half
   const col = (x: number, z: number) => {
@@ -139,8 +144,9 @@ export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
 
   // the veins: a short random walk each, mostly sideways, ore only in place of plain ground under the surface
   const sign = () => (r() < 0.5 ? 1 : -1)
+  // (a spot too low for a vein is tried again elsewhere: up to 3 tries a vein)
   for (const v of VEINS)
-    for (let n = 0, count = Math.round(v.count * share); n < count; n++) {
+    for (let n = 0, made = 0, count = v.count; made < count && n < count * 3; n++) {
       const x = x0 + Math.floor(r() * side)
       const z = z0 + Math.floor(r() * side)
       const g = ground[col(x, z)]
@@ -168,6 +174,7 @@ export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
         }
       }
       if (got) {
+        made++
         out.veins++
         out.veinOres += got
       }
@@ -183,10 +190,8 @@ export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
       for (let y = w.top(x0 + i, z0 + j); y > g; y--) if (LOGS[w.get(x0 + i, y, z0 + j)]) out.logs++
     }
   const rt = rng(hash32(salt ^ 0x7ee5eed))
-  const woodTarget = Math.round(WOOD_TARGET * share)
-  const treesMax = Math.max(8, Math.round(TREES_MAX * share))
   const trunks: [number, number][] = []
-  for (let tries = 0; tries < 500 && out.logs < woodTarget && out.trees < treesMax; tries++) {
+  for (let tries = 0; tries < 1000 && out.logs < WOOD_TARGET && out.trees < TREES_MAX; tries++) {
     const x = x0 + 3 + Math.floor(rt() * (side - 6))
     const z = z0 + 3 + Math.floor(rt() * (side - 6))
     const g = ground[col(x, z)]
@@ -244,8 +249,7 @@ export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
     return blocks
   }
   const placed: [number, number][] = []
-  const rocks = Math.round(ROCKS * share)
-  for (let tries = 0; tries < 300 && out.rocks < rocks; tries++) {
+  for (let tries = 0; tries < 1400 && out.rocks < ROCKS; tries++) {
     const mx = x0 + 3 + Math.floor(r() * (side - 6))
     const mz = z0 + 3 + Math.floor(r() * (side - 6))
     if (placed.some(([ax, az]) => (ax - mx) ** 2 + (az - mz) ** 2 < ROCK_GAP * ROCK_GAP)) continue
@@ -260,8 +264,7 @@ export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
   // opens, well apart, each facing the arena's middle; the session rolls what is in them
   const rc = rng(hash32(salt ^ 0xc4e57))
   const chests: [number, number][] = []
-  const chestCount = Math.round((CHESTS * a.half) / ARENA_HALF)
-  for (let tries = 0; tries < 600 && out.chests < chestCount; tries++) {
+  for (let tries = 0; tries < 1400 && out.chests < CHESTS; tries++) {
     const x = x0 + 4 + Math.floor(rc() * (side - 8))
     const z = z0 + 4 + Math.floor(rc() * (side - 8))
     const g = ground[col(x, z)]

@@ -106,7 +106,7 @@ export const LavaState = schema(
     base: t.int16(),
     top: t.int16(),
     cap: t.int16(),
-    // the arena's half side at the start: by the round's players (sim/lava.ts arenaHalfFor)
+    // the arena's half side (96 x 96 every round: sim/lava.ts ARENA_HALF)
     half: t.uint8(),
     // the lobby island: its middle and its grass level (sim/lava.ts lobbyPlace, LOBBY_Y)
     lx: t.int32(),

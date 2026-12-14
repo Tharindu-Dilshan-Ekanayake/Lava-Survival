@@ -3,6 +3,8 @@ import type { Room } from '@colyseus/sdk'
 import type Control from '../control'
 import type { EffectName } from '../audio/effects'
 import { quality } from '../bloxity/quality'
+import { sideIcon } from './sideIcons'
+import { SOLID } from '../../../server/src/sim/blocks.ts'
 import {
   ARCH_X,
   ARENA_HALF,
@@ -13,29 +15,36 @@ import {
   PHASE_LOBBY,
   PHASE_ROUND,
   arenaEditable,
-  borderAt,
   clockText,
   floodOn,
   hotOn,
   inBuildZone,
   lavaLevelAt,
-  nearArena,
+  lobbySpot,
+  nearLobby,
   timelineLine,
-  zoneEditable
+  zoneAt,
+  zoneClosing,
+  zoneEditable,
+  zoneLine,
+  zoneNext,
+  zonesFor,
+  type Zone
 } from '../../../server/src/sim/lava.ts'
 
 /**
  * Lava Survival in the browser (the rules: server/src/sim/lava.ts; the match: server/src/rooms/lavaMatch.ts).
  *
- * Draws the rising lava as one sheet over the arena, the border as a red wall, the hot zone as a gold
- * column and the bounty as a beam over the marked player (4 draw calls at most, only near the arena),
+ * Draws the rising lava as one sheet round the player (the sea round the round's island, and over it as it
+ * climbs), the red zone as a wall of heat, the next safe zone as a pale dashed curtain, the hot zone as a
+ * gold column and the bounty as a beam over the marked player (5 draw calls at most, only at the island),
  * and the lobby arches' name boards (1 draw call, only in the lobby); nothing is allocated per frame.
- * Tells Control where the lava and the border are (it burns and hurts
- * the player), which blocks the player may change (the arena in the round, the build zone in the
- * lobby), that falls do not hurt in the lobby and that the build zone's blocks break quickly; puts a
- * player who fell off the lobby island straight back on it; and keeps the match's screens: the sidebar
- * (lava height, clock, alive, what comes next, points), the big banners, the points toasts, the lobby
- * countdown and the round's results.
+ * Tells Control where the lava and the red zone are (it burns and hurts the player), which blocks the
+ * player may change (the island in the round, the build zone in the lobby), that falls do not hurt in
+ * the lobby and that the build zone's blocks break quickly; puts a player who fell off the lobby island
+ * straight back on it; and keeps the match's screens: the sidebar (lava height, clock, alive, what comes
+ * next, the zone, points), the big banners, the points toasts, the lobby's big countdown and the round's
+ * results.
  *
  * And the match's sounds (all made in audio/lavaFx.ts, effects.ts and ambient.ts, no sound files): a tick for
  * each of the lobby's last five seconds, one for each banner (BANNER_SOUNDS), the points, being out, the
@@ -51,7 +60,8 @@ const BANNER_SOUNDS: Record<string, [EffectName, number]> = {
   'BOUNTY ON YOU!': ['lava_bounty', -500],
   'DOUBLE POINTS!': ['reward', 0],
   'HOT ZONE!': ['achieve', 0],
-  'BORDERS ARE SHRINKING!': ['lava_warn', 0],
+  'RED ZONE CLOSING!': ['lava_warn', 0],
+  'FINAL ZONE!': ['lava_warn', -300],
   'FINAL FLOOD!': ['lava_flood', 0],
   'BUILD ZONE': ['pop', 0]
 }
@@ -59,8 +69,13 @@ const BANNER_SOUNDS: Record<string, [EffectName, number]> = {
 /** the lava is heard boiling from this many blocks over it (louder the nearer, and in the final flood) */
 const BOIL_HEARD = 14
 
-/** the lava sheet's side (it reaches past the arena so its edge is lost in the fog) */
-const SHEET = 2 * (ARENA_HALF + 72)
+/**
+ * the lava sheet's side: it goes with the player (its look is from where in the world it is, so it never
+ * slides), past the farthest view (8 chunks) so its edge is always lost in the fog
+ */
+const SHEET = 2 * (8 * 16 + 48)
+/** the walls (the red zone, the next one) reach this far over the player's feet: their glow is gone by then */
+const WALL_OVER_FEET = 8
 
 /**
  * the lobby arches' name boards: a canvas row each (512 x 64, so the canvas is 512 x 256), drawn once;
@@ -106,21 +121,173 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
   #include <fog_fragment>
 }`
-const wallVertex = /* glsl */ `
-varying vec2 vUv;
+/**
+ * The hot zone and the bounty's beam (the user, 2026-12-14: the striped columns were plain), on the same
+ * box sides as the border, pixel art (8 a block), fading out upwards with no top edge. vFace: where across
+ * a side a pixel is (x 0..1) and how far up (y 0..1 of uSize.y blocks).
+ *  - Hot zone: gold light standing on its square's ground (found once when it opens; the lava's surface
+ *    once that is higher), added like light (not a tinted glass box): a bright line round its foot, a
+ *    one-pixel post at each corner, one-pixel gold rings rising (one every 6 blocks), a soft glow mostly
+ *    in the first blocks (thinner still while standing in it, so the view round stays clear) and
+ *    sparkles rising (not on LOW).
+ *  - Bounty: a crimson beacon over the marked player, round from every side: the glow is by how near
+ *    the view ray passes its axis (not by the box side drawn; front sides only, so drawn once), a
+ *    white-hot core in a red glow, bright pulses shooting up it (one every 7 blocks), fading in over
+ *    the head.
+ */
+const columnVertex = /* glsl */ `
+varying vec2 vFace;
+varying vec3 vWorld;
 void main() {
-  vUv = vec2(position.x + position.z, position.y);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vFace = vec2((abs(position.x) > 0.499 ? position.z : position.x) + 0.5, position.y);
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
 }`
-const wallFragment = /* glsl */ `
+const hotFragment = /* glsl */ `
 uniform float uTime;
-uniform vec3 uColor;
-uniform float uAlpha;
-varying vec2 vUv;
+uniform vec2 uSize;
+uniform vec2 uCenter;
+varying vec2 vFace;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main() {
-  float stripe = step(0.5, fract((vUv.x * 0.08 + vUv.y * 0.02) * 4.0 - uTime * 0.4));
-  gl_FragColor = vec4(uColor, uAlpha * (0.55 + 0.45 * stripe));
+  vec2 b = floor(vFace * uSize * 8.0) / 8.0;
+  float w = uSize.x;
+  float fade = 1.0 - b.y / uSize.y;
+  fade *= fade;
+  float foot = 1.0 - step(0.25, b.y);
+  float post = 1.0 - step(0.125, min(b.x, w - 0.125 - b.x));
+  float ring = step(fract((b.y - uTime * 2.2) / 6.0), 0.021);
+  float shimmer = 0.5 + 0.5 * sin(b.y * 0.9 - uTime * 2.6 + b.x * 1.1);
+  vec2 c = abs(cameraPosition.xz - uCenter);
+  float inside = step(max(c.x, c.y), w * 0.5);
+  float low = 1.0 - smoothstep(0.0, 6.0, b.y);
+  float haze = (0.03 + 0.03 * shimmer + 0.16 * low) * (1.0 - 0.6 * inside);
+#ifdef LOW
+  float mote = 0.0;
+#else
+  vec2 m = vec2(b.x, b.y - uTime * 1.6) * 0.5;
+  vec2 mc = floor(m);
+  vec2 mp = floor(fract(m) * 16.0) - floor(vec2(hash(mc + 1.7), hash(mc + 5.3)) * 12.0 + 2.0);
+  float mote = step(0.7, hash(mc)) * step(abs(mp.x), 0.5) * step(abs(mp.y), 0.5);
+#endif
+  float glow = max(max(post * 0.6, foot * 0.9), max(ring * 0.8, mote));
+  vec3 col = mix(vec3(1.0, 0.72, 0.12), vec3(1.0, 0.96, 0.62), glow);
+  gl_FragColor = vec4(col, clamp((haze + glow * 0.75) * fade, 0.0, 1.0));
 }`
+const beamFragment = /* glsl */ `
+uniform float uTime;
+uniform vec2 uSize;
+uniform vec2 uAxis;
+varying vec2 vFace;
+varying vec3 vWorld;
+void main() {
+  vec2 dir = normalize(vWorld.xz - cameraPosition.xz);
+  vec2 to = uAxis - cameraPosition.xz;
+  float off = abs(dir.x * to.y - dir.y * to.x) / (uSize.x * 0.5);
+  float c = 1.0 - min(1.0, floor(off * 4.0 + 0.5) / 4.0);
+  float core = step(0.7, c);
+  float up = floor(vFace.y * uSize.y * 8.0) / 8.0;
+  float pulse = smoothstep(0.75, 1.0, fract((up - uTime * 7.0) / 7.0));
+  float fade = smoothstep(0.0, 1.0, up) * pow(1.0 - up / uSize.y, 1.5);
+  vec3 col = mix(vec3(0.75, 0.05, 0.05), vec3(1.0, 0.24, 0.16), c);
+  col = mix(col, vec3(1.0, 0.86, 0.8), max(core * 0.85, pulse * c));
+  float a = fade * c * (0.45 + core * 0.45 + pulse * 0.4);
+  gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+}`
+
+/**
+ * The border: a wall of heat (the user, 2026-12-14: the plain red striped sheet was ugly, and from inside the
+ * arena it tinted half the sky). Chunky pixels (8 a block) like the blocks round it:
+ *  - a warm glow from the ground (from the player's feet down) fading out 7 blocks over them: a glowing
+ *    ring round the arena from afar (faint), a little stronger near the player (4 to 22 blocks);
+ *    nothing up in the sky and no top edge;
+ *  - heat rising through it: one-pixel gold streaks running up some columns from the ground to about the
+ *    eye (near the player only: far off they would be under a pixel), and one-pixel sparks;
+ *  - flames lick up 1 to 4.5 blocks off the lava along its foot, all round;
+ *  - closing in (uShrink): everything runs twice as fast and the glow pulses.
+ * LOW: the glow and the flames only (one noise a pixel). Patterns are from the arena's middle (small
+ * numbers: the hashes stay steady on phones however far out the arena is).
+ */
+const borderVertex = /* glsl */ `
+varying vec3 vWorld;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`
+const borderFragment = /* glsl */ `
+uniform float uTime;
+uniform float uLevel;
+uniform float uTop;
+uniform vec2 uCenter;
+uniform float uShrink;
+varying vec3 vWorld;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void main() {
+  // the pixel: along the wall (x + z, from the middle) and up; over the lava
+  vec2 q = floor(vec2(vWorld.x - uCenter.x + vWorld.z - uCenter.y, vWorld.y) * 8.0) / 8.0;
+  float h = q.y - uLevel;
+  float speed = 1.0 + uShrink;
+  // the player: how far off along the ground, how high over their feet
+  float dist = length(vWorld.xz - cameraPosition.xz);
+  float near = 1.0 - smoothstep(4.0, 22.0, dist);
+  float rel = q.y - cameraPosition.y + 1.6;
+  float band = (1.0 - smoothstep(-1.0, 7.0, rel)) * (1.0 - smoothstep(uTop - 8.0, uTop, q.y));
+  float tongue = 1.0 + 3.5 * noise(vec2(q.x * 0.4, uTime * 0.45));
+#ifdef LOW
+  float flick = 0.5;
+  float wisp = 0.0;
+  float ember = 0.0;
+#else
+  float flick = noise(vec2(q.x * 1.5, h * 0.8 - uTime * 2.4 * speed));
+  float col8 = floor(q.x * 8.0);
+  float len = 1.5 + 2.0 * hash(vec2(col8, 2.0));
+  float ph = fract((q.y - uTime * (1.5 + 2.0 * hash(vec2(col8, 1.0))) * speed) / len + hash(vec2(col8, 0.0)));
+  float wisp = step(0.88, hash(vec2(col8, 3.0))) * step(ph, 0.5) * (ph / 0.5) * (1.0 - smoothstep(12.0, 24.0, dist)) * (1.0 - smoothstep(0.0, 4.0, rel));
+  vec2 e = vec2(q.x, h - uTime * 1.4 * speed) * 0.5;
+  vec2 ec = floor(e);
+  vec2 ep = floor(fract(e) * 16.0) - floor(vec2(hash(ec + 3.1), hash(ec + 7.7)) * 12.0 + 2.0);
+  float ember = step(0.75, hash(ec)) * step(abs(ep.x), 0.5) * step(abs(ep.y), 0.5);
+#endif
+  float fire = 1.0 - smoothstep(0.0, tongue, h + flick * 1.4);
+  float pulse = 1.0 + uShrink * 0.3 * sin(uTime * 5.0);
+  float glow = band * (0.07 + 0.1 * near + 0.05 * uShrink) * pulse;
+  vec3 col = mix(vec3(0.95, 0.30, 0.05), vec3(1.0, 0.5, 0.1), near);
+  col = mix(col, vec3(1.0, 0.42, 0.06), fire);
+  col = mix(col, vec3(1.0, 0.88, 0.45), max(max(fire * fire * 0.75, ember), wisp));
+  float a = max(glow + wisp * 0.6, max(fire * 0.9, ember * band));
+  gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+}`
+
+/**
+ * The next safe zone (where the red zone closes to next): a light fence round it at the player's own
+ * height, not a wall: two one-pixel rails (knee and head high, a little cyan: not lost against the
+ * clouds) in dashes crawling slowly along, a one-pixel post every 2 blocks and the faintest white between, gone a block under the feet and 3 over
+ * them. Seen from a tower it stands at the tower's height, not as a box down to the ground. Noise-free:
+ * LOW too. Its mesh is only that high round the player (NEXT_UNDER to NEXT_OVER).
+ */
+const nextFragment = /* glsl */ `
+uniform float uTime;
+uniform vec2 uCenter;
+varying vec3 vWorld;
+void main() {
+  vec2 q = floor(vec2(vWorld.x - uCenter.x + vWorld.z - uCenter.y, vWorld.y) * 8.0) / 8.0;
+  float rel = q.y - cameraPosition.y + 1.6;
+  float band = smoothstep(-1.5, 0.0, rel) * (1.0 - smoothstep(2.5, 3.5, rel));
+  float dash = step(0.4, fract((q.x - uTime * 0.6) * 0.5));
+  float rail = max(1.0 - step(0.0625, abs(rel - 0.75)), 1.0 - step(0.0625, abs(rel - 2.25)));
+  float post = 1.0 - step(0.0625, fract(q.x * 0.5));
+  gl_FragColor = vec4(0.8, 0.95, 1.0, band * (0.035 + 0.75 * rail * dash + 0.35 * post));
+}`
+const NEXT_UNDER = 4
+const NEXT_OVER = 5
 
 /** a box side-walls only (no top, no bottom), one unit, from y 0 to 1 */
 const wallGeometry = (() => {
@@ -135,15 +302,20 @@ const wallGeometry = (() => {
   return g
 })()
 
-const wallMaterial = (color: number, alpha: number) =>
+/** a column's material (the hot zone's, the beam's): time, its size in blocks (across a side, up) and `extra` */
+const columnMaterial = (fragmentShader: string, extra: Record<string, THREE.IUniform> = {}) =>
   new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(color) }, uAlpha: { value: alpha } },
-    vertexShader: wallVertex,
-    fragmentShader: wallFragment,
+    uniforms: { uTime: { value: 0 }, uSize: { value: new THREE.Vector2(1, 1) }, ...extra },
+    vertexShader: columnVertex,
+    fragmentShader,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide
   })
+
+/** the bounty's beam: this wide, this tall (blocks) */
+const BEAM_WIDE = 0.9
+const BEAM_TALL = 96
 
 export type LavaHooks = {
   /**
@@ -171,10 +343,33 @@ export default class LavaMode {
       fog: true
     })
     this.sheet = new THREE.Mesh(sheetGeo, this.lavaMat)
-    this.border = new THREE.Mesh(wallGeometry, wallMaterial(0xff3020, 0.32))
-    this.hot = new THREE.Mesh(wallGeometry, wallMaterial(0xffd23c, 0.28))
-    this.beam = new THREE.Mesh(wallGeometry, wallMaterial(0xff2a2a, 0.5))
-    for (const m of [this.sheet, this.border, this.hot, this.beam]) {
+    this.borderMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uLevel: { value: 0 }, uTop: { value: 0 }, uCenter: { value: new THREE.Vector2() }, uShrink: { value: 0 } },
+      vertexShader: borderVertex,
+      fragmentShader: borderFragment,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    })
+    this.border = new THREE.Mesh(wallGeometry, this.borderMat)
+    this.nextMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uCenter: { value: new THREE.Vector2() } },
+      vertexShader: borderVertex,
+      fragmentShader: nextFragment,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    })
+    this.next = new THREE.Mesh(wallGeometry, this.nextMat)
+    this.hotMat = columnMaterial(hotFragment, { uCenter: { value: new THREE.Vector2() } })
+    this.hotMat.blending = THREE.AdditiveBlending
+    this.hot = new THREE.Mesh(wallGeometry, this.hotMat)
+    this.beamMat = columnMaterial(beamFragment, { uAxis: { value: new THREE.Vector2() } })
+    this.beamMat.uniforms.uSize.value.set(BEAM_WIDE, BEAM_TALL)
+    // (round by the view ray: the sides facing the eye only, so each pixel is drawn once)
+    this.beamMat.side = THREE.FrontSide
+    this.beam = new THREE.Mesh(wallGeometry, this.beamMat)
+    for (const m of [this.sheet, this.border, this.next, this.hot, this.beam]) {
       m.visible = false
       m.frustumCulled = false
       m.renderOrder = m === this.sheet ? 0 : 3
@@ -201,16 +396,41 @@ export default class LavaMode {
     this.root.innerHTML = `
       <div class="lava-side">
         <div class="ls-lines"></div>
-        <div class="ls-title">POINTS</div>
+        <div class="ls-title"><span>POINTS</span></div>
         <ol class="ls-board"></ol>
       </div>
+      <div class="lava-count hidden"><div class="lc-title"></div><div class="lc-num"></div><div class="lc-sub"></div></div>
       <div class="lava-banner"><div class="lb-title"></div><div class="lb-sub"></div></div>
       <div class="lava-toasts"></div>
       <div class="lava-result hidden"><div class="lr-title"></div><div class="lr-sub"></div><div class="lr-mine"></div></div>`
     document.body.appendChild(this.root)
     this.lines = this.root.querySelector('.ls-lines')!
+    // the sidebar's rows, made once: a picture, a tag (LOOT), the words, the value on the right
+    for (let i = 0; i < SIDE_ROWS; i++) {
+      const el = document.createElement('div')
+      el.className = 'ls-row'
+      el.hidden = true
+      el.innerHTML = '<i class="ls-ico"></i><em class="ls-chip" hidden></em><span class="ls-k"></span><b class="ls-v"></b>'
+      this.lines.appendChild(el)
+      this.rows.push({
+        el,
+        ico: el.querySelector('.ls-ico')!,
+        chip: el.querySelector('.ls-chip')!,
+        k: el.querySelector('.ls-k')!,
+        v: el.querySelector('.ls-v')!,
+        icoS: '',
+        chipS: '',
+        kS: '',
+        vS: '',
+        toneS: ''
+      })
+    }
     this.board = this.root.querySelector('.ls-board')!
     this.banner = this.root.querySelector('.lava-banner')!
+    this.count = this.root.querySelector('.lava-count')!
+    this.countTitle = this.count.querySelector('.lc-title')!
+    this.countNum = this.count.querySelector('.lc-num')!
+    this.countSub = this.count.querySelector('.lc-sub')!
     this.toasts = this.root.querySelector('.lava-toasts')!
     this.result = this.root.querySelector('.lava-result')!
   }
@@ -220,7 +440,28 @@ export default class LavaMode {
   private lavaMat: THREE.ShaderMaterial
   private sheet: THREE.Mesh
   private border: THREE.Mesh
+  private borderMat: THREE.ShaderMaterial
+  /** the border's and the hot zone's shaders are LOW's (compiled again only when the preset crosses LOW) */
+  private lowShaders = false
+  /** 0 to 1, eased: the red zone is closing in */
+  private shrinking = 0
+  /** the next safe zone's curtain */
+  private next: THREE.Mesh
+  private nextMat: THREE.ShaderMaterial
+  /** the round's red zone: its stages (sim/lava.ts zonesFor, for the round, island and seed below) and where it is now */
+  private zones: Zone[] = []
+  private readonly zonesFrom = { seed: NaN, round: -1, cx: 0, cz: 0, half: 0 }
+  private zoneNow: Zone = { x: 0, z: 0, half: 0 }
+  /** the player is outside the red zone now */
+  private outside = false
   private hot: THREE.Mesh
+  private hotMat: THREE.ShaderMaterial
+  private beamMat: THREE.ShaderMaterial
+  /** the hot zone's square (its middle block) and its ground there (the top of its blocks; NaN: not found yet) */
+  private hotX = NaN
+  private hotZ = NaN
+  private hotGround = NaN
+  private readonly hotTops = [0, 0, 0, 0, 0]
   private beam: THREE.Mesh
   private boards: THREE.Mesh
   private boardCanvas = document.createElement('canvas')
@@ -232,6 +473,12 @@ export default class LavaMode {
   private lines: HTMLElement
   private board: HTMLElement
   private banner: HTMLElement
+  /** the lobby's big countdown to the round, and the second it shows (-1: hidden) */
+  private count: HTMLElement
+  private countTitle: HTMLElement
+  private countNum: HTMLElement
+  private countSub: HTMLElement
+  private countShown = -1
   private toasts: HTMLElement
   private result: HTMLElement
 
@@ -244,7 +491,8 @@ export default class LavaMode {
   private time = 0
   private bannerTimer: ReturnType<typeof setTimeout> | null = null
   private resultTimer: ReturnType<typeof setTimeout> | null = null
-  private linesText = ''
+  /** the sidebar's rows and what each shows (set only when it changes) */
+  private rows: SideRow[] = []
   private boardText = ''
   private sideTimer = 0
   /** the lobby countdown's last whole second (a tick for each of the last five) */
@@ -264,6 +512,10 @@ export default class LavaMode {
   level = -Infinity
   /** the player is near the arena (else: in the lobby) */
   private atArena = false
+  /** in a match room and in the lobby (not at the arena): the player sees themselves in third person there */
+  get inLobby() {
+    return this.active && !this.atArena && !!this.room?.state?.lava
+  }
   /** seconds before the next put-back after a fall off the lobby island */
   private rescueWait = 0
 
@@ -329,7 +581,8 @@ export default class LavaMode {
     document.body.classList.toggle('lava-mode', on)
     this.control.editGate = on ? this.mayEdit : null
     if (!on) {
-      for (const m of [this.sheet, this.border, this.hot, this.beam, this.boards]) m.visible = false
+      for (const m of [this.sheet, this.border, this.next, this.hot, this.beam, this.boards]) m.visible = false
+      this.showCount(-1, 0, 0)
       this.level = -Infinity
       this.control.lavaSheet = -Infinity
       this.control.border = null
@@ -363,28 +616,42 @@ export default class LavaMode {
         if (sec >= 1 && sec <= 5) this.sound('lava_tick', (5 - sec) * 120)
       } else if (sec > this.tickAt + 1) this.tickAt = sec
     } else this.tickAt = 99
+    // the lobby's big countdown (its numbers change once a second)
+    this.showCount(ls.phase === PHASE_LOBBY && ls.clock >= 0 ? Math.max(1, Math.ceil(this.clock)) : -1, ls.round + 1, ls.total)
 
     const round = ls.phase === PHASE_ROUND
     const t = this.clock
     // (the results: the lava stays where the round left it)
     const level = round ? lavaLevelAt(t, ls.base, ls.top, ls.cap) : ls.phase === PHASE_END && Number.isFinite(this.level) ? this.level : ls.base
     this.level = level
-    // the arena's size is the round's (by its players; an older server sends none: the largest)
+    // the island's size is the round's (by its players; an older server sends none: the largest)
     const arenaHalf = ls.half || ARENA_HALF
-    const half = round ? borderAt(t, arenaHalf) : arenaHalf
-    // the arena's lava and border are where the arena is: a player waiting in the lobby is far away
+    // the round's red zone: its stages worked out once a round (from the seed, the round and its island)
+    const seed = this.room?.state?.seed ?? 0
+    const zk = this.zonesFrom
+    if (round && (zk.seed !== seed || zk.round !== ls.round || zk.cx !== ls.cx || zk.cz !== ls.cz || zk.half !== arenaHalf)) {
+      zk.seed = seed
+      zk.round = ls.round
+      zk.cx = ls.cx
+      zk.cz = ls.cz
+      zk.half = arenaHalf
+      this.zones = zonesFor(seed, zk, ls.round)
+    }
+    // the island is where the player is when not at the lobby (the lobby is far from every island)
     const b = this.control.body
-    const atArena = nearArena(b.x, b.z, ls.cx, ls.cz)
+    const atArena = !nearLobby(b.x, b.z, ls.lx, ls.lz)
     this.atArena = atArena
     const live = round && atArena
+    const zone = live ? zoneAt(t, this.zones, this.zoneNow) : null
     this.control.lavaSheet = live ? level : -Infinity
     // (one object, filled in place: nothing allocated per frame)
-    if (live) {
-      this.borderBox.cx = ls.cx
-      this.borderBox.cz = ls.cz
-      this.borderBox.half = half
+    if (zone) {
+      this.borderBox.cx = zone.x
+      this.borderBox.cz = zone.z
+      this.borderBox.half = zone.half
     }
-    this.control.border = live ? this.borderBox : null
+    this.control.border = zone ? this.borderBox : null
+    this.outside = !!zone && (Math.abs(b.x - zone.x) > zone.half || Math.abs(b.z - zone.z) > zone.half)
     // the lobby: falls do not hurt, the build zone's blocks break quickly, and a fall off the island
     // comes straight back up (the server checks too, once a second)
     this.control.safeFall = !atArena
@@ -392,45 +659,85 @@ export default class LavaMode {
     this.rescueWait -= delta
     if (!atArena && b.y < LOBBY_Y - 12 && !this.control.survival.dead && this.rescueWait <= 0) {
       this.rescueWait = 1
-      this.hooks.go(ls.lx + 0.5, LOBBY_Y + 1, ls.lz + 0.5, 'lobby')
+      // onto the plaza (its middle is the fountain)
+      const at = lobbySpot(ls.lx, ls.lz, 0)
+      this.hooks.go(at.x, at.y, at.z, 'lobby')
     }
 
     // the arches' name boards (the lobby)
     if (ls.lx !== this.boardsX || ls.lz !== this.boardsZ) this.placeBoards(ls.lx, ls.lz)
     this.boards.visible = !atArena
 
-    // the sheet (near the arena; before the round the lava waits at sea level)
+    // the sheet (at the island; before the round the lava waits just under sea level, the sea round the
+    // island), under the player wherever they are
     this.sheet.visible = atArena
     if (atArena) {
       this.lavaMat.uniforms.uTime.value = this.time
-      this.sheet.position.set(ls.cx, level, ls.cz)
+      this.sheet.position.set(Math.round(b.x), level, Math.round(b.z))
     }
-    // the border wall (only once it means something: the round is on)
+    // the walls: from under the lava to a little over the player's feet (their glow is gone above that:
+    // no screen covered for nothing), never past the flood's cap
+    const wallFoot = ls.base - 4
+    const wallTall = Math.max(4, Math.min(ls.cap + 3, Math.max(level + 6, b.y + WALL_OVER_FEET)) - wallFoot)
+    // the red zone (once fighting opens)
     const low = quality.get().name === 'LOW'
-    this.border.visible = live
-    if (live) {
-      // (from under the lava to just over the flood's cap: never up past the lobby)
-      this.border.position.set(ls.cx, ls.base - 4, ls.cz)
-      this.border.scale.set(half * 2, ls.cap + 3 - (ls.base - 4), half * 2)
-      const m = this.border.material as THREE.ShaderMaterial
-      m.uniforms.uTime.value = this.time
-      m.uniforms.uAlpha.value = half < arenaHalf ? 0.42 : 0.2
+    this.border.visible = !!zone
+    if (zone) {
+      this.border.position.set(zone.x, wallFoot, zone.z)
+      this.border.scale.set(zone.half * 2, wallTall, zone.half * 2)
+      const u = this.borderMat.uniforms
+      u.uTime.value = this.time
+      u.uLevel.value = level
+      u.uTop.value = ls.cap + 3
+      u.uCenter.value.set(ls.cx, ls.cz)
+      this.shrinking += ((zoneClosing(t) ? 1 : 0) - this.shrinking) * Math.min(1, delta * 2)
+      u.uShrink.value = this.shrinking
+    }
+    // the next safe zone (until the final one)
+    const nextAt = zone ? zoneNext(t) : -1
+    const next = nextAt > 0 ? this.zones[nextAt] : undefined
+    this.next.visible = !!next
+    if (next) {
+      this.next.position.set(next.x, b.y - NEXT_UNDER, next.z)
+      this.next.scale.set(next.half * 2, NEXT_UNDER + NEXT_OVER, next.half * 2)
+      this.nextMat.uniforms.uTime.value = this.time
+      this.nextMat.uniforms.uCenter.value.set(ls.cx, ls.cz)
+    }
+    if (low !== this.lowShaders) {
+      this.lowShaders = low
+      for (const m of [this.borderMat, this.hotMat]) {
+        if (low) m.defines.LOW = 1
+        else delete m.defines.LOW
+        m.needsUpdate = true
+      }
     }
     // the hot zone
     const hotNow = live && hotOn(t)
     this.hot.visible = hotNow
     if (hotNow) {
-      this.hot.position.set(ls.hx + 0.5, level, ls.hz + 0.5)
-      this.hot.scale.set(HOT_HALF * 2 + 1, low ? 24 : 48, HOT_HALF * 2 + 1)
-      ;(this.hot.material as THREE.ShaderMaterial).uniforms.uTime.value = this.time
+      const side = HOT_HALF * 2 + 1
+      const tall = low ? 24 : 48
+      // standing on its ground (the lava's surface once that is higher)
+      if (ls.hx !== this.hotX || ls.hz !== this.hotZ || Number.isNaN(this.hotGround)) {
+        this.hotX = ls.hx
+        this.hotZ = ls.hz
+        this.hotGround = this.groundOf(ls.hx, ls.hz, ls.cap + 4, ls.base - 4)
+      }
+      this.hot.position.set(ls.hx + 0.5, Number.isNaN(this.hotGround) ? level : Math.max(level, this.hotGround), ls.hz + 0.5)
+      this.hot.scale.set(side, tall, side)
+      const u = this.hotMat.uniforms
+      u.uTime.value = this.time
+      u.uSize.value.set(side, tall)
+      u.uCenter.value.set(ls.hx + 0.5, ls.hz + 0.5)
     }
     // the bounty's beam (not over yourself)
     const target = live && ls.bounty && ls.bounty !== this.room?.sessionId ? this.room?.state?.players?.get(ls.bounty) : null
     this.beam.visible = !!target && !target.dead
     if (target && this.beam.visible) {
       this.beam.position.set(target.x, target.y + 0.6, target.z)
-      this.beam.scale.set(0.5, 96, 0.5)
-      ;(this.beam.material as THREE.ShaderMaterial).uniforms.uTime.value = this.time
+      this.beam.scale.set(BEAM_WIDE, BEAM_TALL, BEAM_WIDE)
+      this.beamMat.uniforms.uTime.value = this.time
+      this.beamMat.uniforms.uAxis.value.set(target.x, target.z)
     }
 
     // the sidebar: a few times a second is plenty
@@ -439,23 +746,35 @@ export default class LavaMode {
     // the lava boiling under the player, louder as it comes up (and in the final flood); quiet once dead
     const boiling = live && !this.control.survival.dead
     this.setBoil(boiling ? Math.max(0, Math.min(1, 1 - (b.y - level) / BOIL_HEARD)) : 0, boiling && floodOn(t))
-    let lines: string[]
+    let shown: number
     if (ls.phase === PHASE_LOBBY) {
-      lines = [`Round ${ls.round + 1}`, `Players: ${ls.total}`, ls.clock < 0 ? 'Waiting for players...' : `Starting in ${clockText(this.clock + 0.99)}`]
+      this.sideRow(0, 'flag', '', 'Round', String(ls.round + 1), '')
+      this.sideRow(1, 'player', '', 'Players', String(ls.total), '')
+      if (ls.clock < 0) this.sideRow(2, 'hourglass', '', 'Waiting for players...', '', 'ls-wait')
+      else this.sideRow(2, 'hourglass', '', 'Starting in', clockText(this.clock + 0.99), 'ls-soon')
+      shown = 3
     } else {
+      this.sideRow(0, 'lava', '', 'Lava', `y${Math.max(0, Math.floor(level - ls.base))}`, 'ls-lava')
+      this.sideRow(1, 'clock', '', 'Time', clockText(round ? t : 0), '')
+      this.sideRow(2, 'heart', '', 'Alive', String(ls.alive), '')
+      // the round's next event in red (Loot · PvP in: LOOT as a tag), then the zone's, flashing while outside it
       const next = round ? timelineLine(t) : null
-      lines = [
-        `Lava: y${Math.max(0, Math.floor(level - ls.base))}`,
-        `Time: ${clockText(round ? t : 0)}`,
-        `Alive: ${ls.alive}`,
-        round ? (next ? `${next.label} ${clockText(next.left + 0.99)}` : 'FINAL FLOOD!') : 'Round over'
-      ]
+      if (!round) this.sideRow(3, 'flag', '', 'Round over', '', 'ls-next')
+      else if (!next) this.sideRow(3, 'lava', '', 'FINAL FLOOD!', '', 'ls-next ls-out')
+      else {
+        const dot = next.label.indexOf(' · ')
+        const icon = next.label.startsWith('x2') ? 'star' : next.label.startsWith('Hot') || next.label.startsWith('Final') ? 'lava' : 'sword'
+        this.sideRow(3, icon, dot < 0 ? '' : next.label.slice(0, dot), dot < 0 ? next.label : next.label.slice(dot + 3), clockText(next.left + 0.99), 'ls-next')
+      }
+      shown = 4
+      const z = round ? zoneLine(t) : null
+      if (z) {
+        if (this.outside) this.sideRow(4, 'zone', '', 'OUTSIDE THE ZONE!', '', 'ls-next ls-zone ls-out')
+        else this.sideRow(4, 'zone', '', z.label, z.left < 0 ? '' : clockText(z.left + 0.99), 'ls-next ls-zone')
+        shown = 5
+      }
     }
-    const text = lines.join('\n')
-    if (text !== this.linesText) {
-      this.linesText = text
-      this.lines.innerHTML = lines.map((l, i) => `<div class="${i === lines.length - 1 && round ? 'ls-next' : ''}">${escapeHtml(l)}</div>`).join('')
-    }
+    for (let i = shown; i < SIDE_ROWS; i++) if (!this.rows[i].el.hidden) this.rows[i].el.hidden = true
     if (ls.board !== this.boardText) {
       this.boardText = ls.board
       let rows: [string, number, number][] = []
@@ -464,8 +783,55 @@ export default class LavaMode {
       } catch {
         rows = []
       }
-      this.board.innerHTML = rows.map(([name, pts, alive]) => `<li class="${alive ? '' : 'out'}"><span>${escapeHtml(name)}</span><b>${pts}</b></li>`).join('')
+      // the top three on gold, silver and bronze; your own row lit
+      const p = this.room?.state?.players?.get(this.room.sessionId)
+      const me = p ? (p.displayName || p.username || '').trim() || 'Player' : ''
+      this.board.innerHTML = rows
+        .map(
+          ([name, pts, alive], i) =>
+            `<li class="${alive ? '' : 'out'}${name === me ? ' me' : ''}"><i class="ls-rank r${i + 1}">${i + 1}</i><span>${escapeHtml(name)}</span><b>${pts}</b></li>`
+        )
+        .join('')
     }
+  }
+
+  /** one of the sidebar's rows: each part set only when it changes */
+  private sideRow(i: number, icon: string, chip: string, label: string, value: string, tone: string) {
+    const r = this.rows[i]
+    if (r.el.hidden) r.el.hidden = false
+    if (r.icoS !== icon) {
+      r.icoS = icon
+      r.ico.style.backgroundImage = sideIcon(icon)
+    }
+    if (r.chipS !== chip) {
+      r.chipS = chip
+      r.chip.textContent = chip
+      r.chip.hidden = !chip
+    }
+    if (r.kS !== label) r.k.textContent = r.kS = label
+    if (r.vS !== value) r.v.textContent = r.vS = value
+    if (r.toneS !== tone) {
+      r.toneS = tone
+      r.el.className = tone ? `ls-row ${tone}` : 'ls-row'
+    }
+  }
+
+  /**
+   * The lobby's countdown to the round (the user, 2026-12-14: big, for everyone to see): the round, its
+   * seconds left in big digits popping each second (red in the last five), how many are in. `sec` -1: hidden.
+   */
+  private showCount(sec: number, round: number, players: number) {
+    if (sec === this.countShown) return
+    this.countShown = sec
+    this.count.classList.toggle('hidden', sec < 0)
+    if (sec < 0) return
+    this.countTitle.textContent = `ROUND ${round} STARTS IN`
+    this.countNum.textContent = String(sec)
+    this.countSub.textContent = players === 1 ? '1 player · anyone can still join' : `${players} players`
+    this.count.classList.toggle('hurry', sec <= 5)
+    // (two names for the same pop: switching between them starts it again each second)
+    this.count.classList.toggle('tick-a', sec % 2 === 0)
+    this.count.classList.toggle('tick-b', sec % 2 === 1)
   }
 
   /** the boards' canvas: dark wood, a darker frame, gold letters with a dark edge (read against the sky) */
@@ -500,6 +866,29 @@ export default class LavaMode {
    * the boards onto the arches' beams round the lobby's middle (lx, lz), once: BUILD ZONE on the side
    * of each arch that faces the lobby, LOBBY / BACK TO LOBBY on the side facing the build zone
    */
+  /**
+   * the ground of the hot zone's square: the middle of the tops of its middle and four corners (a pillar
+   * someone built, or a hole, does not move it); NaN while its land is not loaded. Once when it opens.
+   */
+  private groundOf(hx: number, hz: number, from: number, to: number) {
+    const tops = this.hotTops
+    for (let i = 0; i < 5; i++) {
+      const x = hx + (i === 0 ? 0 : i < 3 ? -HOT_HALF : HOT_HALF)
+      const z = hz + (i === 0 ? 0 : i % 2 ? -HOT_HALF : HOT_HALF)
+      let top = NaN
+      for (let y = from; y > to; y--) {
+        if (SOLID[this.control.terrain.getBlock(x, y, z)] === 1) {
+          top = y + 1
+          break
+        }
+      }
+      if (Number.isNaN(top)) return NaN
+      tops[i] = top
+    }
+    tops.sort((a, b) => a - b)
+    return tops[2]
+  }
+
   private placeBoards(lx: number, lz: number) {
     this.boardsX = lx
     this.boardsZ = lz
@@ -597,6 +986,21 @@ export default class LavaMode {
   private hideResult() {
     this.result.classList.add('hidden')
   }
+}
+
+/** the sidebar's rows at most: the lava, the time, who is alive, the next event, the zone */
+const SIDE_ROWS = 5
+interface SideRow {
+  el: HTMLElement
+  ico: HTMLElement
+  chip: HTMLElement
+  k: HTMLElement
+  v: HTMLElement
+  icoS: string
+  chipS: string
+  kS: string
+  vS: string
+  toneS: string
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
