@@ -5,6 +5,8 @@
  * block, armour put on, a tool breaking, the player hurt. Like sfx.ts: a few ms each, made in idle time.
  */
 
+import { LAVA_FX } from './lavaFx'
+
 export type EffectName =
   | 'open'
   | 'close'
@@ -83,6 +85,21 @@ export type EffectName =
   // an achievement reached (a bright two-note chime); a reward taken (a short rising fanfare)
   | 'achieve'
   | 'reward'
+  // Lava Survival (lava/index.ts; made in lavaFx.ts): the lobby's last seconds, the round starting, the
+  // lava starting to climb, a bounty, the border closing in, the final flood, a point, out of the round,
+  // the round over
+  | 'lava_tick'
+  | 'lava_start'
+  | 'lava_rise'
+  | 'lava_bounty'
+  | 'lava_warn'
+  | 'lava_flood'
+  | 'lava_point'
+  | 'lava_out'
+  | 'lava_end'
+  // the boil heard near the lava (ambient.ts): its seamless bed and a big bubble bursting
+  | 'lava_bed'
+  | 'lava_pop'
 
 const rng = (seed: number) => () => {
   seed = (seed * 1664525 + 1013904223) >>> 0
@@ -838,7 +855,21 @@ const RECIPES: Record<EffectName, (ctx: BaseAudioContext) => AudioBuffer> = {
         if (last) v += Math.sin(TWO_PI * run[i] * 3 * s) * Math.exp(-s * 5) * 0.12 * (0.6 + 0.4 * Math.sin(TWO_PI * 6 * s))
       }
       return v
-    })
+    }),
+
+  // ---- Lava Survival: modelled on the real things they stand for (lavaFx.ts)
+  lava_tick: LAVA_FX.lava_tick,
+  lava_start: LAVA_FX.lava_start,
+  lava_rise: LAVA_FX.lava_rise,
+  lava_bounty: LAVA_FX.lava_bounty,
+  lava_warn: LAVA_FX.lava_warn,
+  lava_flood: LAVA_FX.lava_flood,
+  lava_point: LAVA_FX.lava_point,
+  lava_out: LAVA_FX.lava_out,
+  lava_end: LAVA_FX.lava_end,
+  // the boil's own (ambient.ts plays them, not playEffect)
+  lava_bed: LAVA_FX.lava_bed,
+  lava_pop: LAVA_FX.lava_pop
 }
 
 export const EFFECT_NAMES = Object.keys(RECIPES) as EffectName[]

@@ -3,7 +3,8 @@
  * menu API (Quick Play, queue position, seat offers). All settings can be changed with env vars.
  *
  * - MAX_ONLINE players online per world; RESERVED_SEATS of them are kept for the world's members,
- *   the rest (PUBLIC_SEATS) are open to anyone. Capacity counts online players only.
+ *   the rest (PUBLIC_SEATS) are open to anyone. Capacity counts online players only. A Lava Survival
+ *   match has LAVA_MAX_ONLINE seats (15), all open (seatsOf).
  * - Member: played MEMBER_SECONDS in the world, joined with the creator's invite code, or made it.
  * - A full world has a queue: members first, then whoever came first. When a seat frees up the
  *   next player gets an offer held for QUEUE_OFFER_MS; they join themselves (matchmaker, world id).
@@ -24,6 +25,16 @@ export const MAX_ONLINE = envInt('WORLD_MAX_ONLINE', 25, 2, 100)
 export const RESERVED_SEATS = envInt('WORLD_RESERVED_SEATS', 5, 0, MAX_ONLINE - 1)
 /** seats anyone can take */
 export const PUBLIC_SEATS = MAX_ONLINE - RESERVED_SEATS
+/** max ONLINE players in a Lava Survival match: one room, one map (its lobby island and arenas) */
+export const LAVA_MAX_ONLINE = envInt('LAVA_MAX_ONLINE', 15, 2, 100)
+
+/** a world's seats: how many players may be online, and how many of those seats anyone may take (the rest: members) */
+export type Seats = { max: number; open: number }
+export const WORLD_SEATS: Seats = { max: MAX_ONLINE, open: PUBLIC_SEATS }
+/** Lava Survival: every seat open to anyone (a match has no members); a full match sends Quick Play to another */
+export const LAVA_SEATS: Seats = { max: LAVA_MAX_ONLINE, open: LAVA_MAX_ONLINE }
+/** the seats of a world of this mode */
+export const seatsOf = (mode: string | null | undefined): Seats => (mode === 'lava' ? LAVA_SEATS : WORLD_SEATS)
 /** playtime that makes a player a member of a world */
 export const MEMBER_SECONDS = envInt('WORLD_MEMBER_HOURS', 2, 0, 1000) * 3600
 /** no players for this long: the world is inactive */
@@ -37,7 +48,7 @@ export const isMember = (rec: Pick<PlayerRecord, 'member' | 'playtime'> | null |
   !!key && (key === creator || rec?.member === true || (rec?.playtime ?? 0) >= MEMBER_SECONDS)
 
 /** the seats a player may take: members also the reserved ones */
-export const seatLimit = (member: boolean) => (member ? MAX_ONLINE : PUBLIC_SEATS)
+export const seatLimit = (member: boolean, seats: Seats = WORLD_SEATS) => (member ? seats.max : seats.open)
 
 export type Waiting = { key: string; member: boolean; since: number; offerUntil: number }
 
@@ -48,12 +59,12 @@ export const queueOrder = (a: Waiting, b: Waiting) => Number(b.member) - Number(
  * The queued players to offer a seat now: walking the queue in order, people online and offers
  * still held take seats; the next player gets one while one they may use is free.
  */
-export const planOffers = (entries: Waiting[], online: number, now: number) => {
+export const planOffers = (entries: Waiting[], online: number, now: number, seats: Seats = WORLD_SEATS) => {
   let taken = online + entries.filter(e => e.offerUntil > now).length
   const out: string[] = []
   for (const e of [...entries].sort(queueOrder)) {
     if (e.offerUntil > now) continue
-    if (taken < seatLimit(e.member)) {
+    if (taken < seatLimit(e.member, seats)) {
       out.push(e.key)
       taken++
     }
@@ -66,9 +77,9 @@ export const planOffers = (entries: Waiting[], online: number, now: number) => {
  * in). Seats held for offered players count as taken; without an offer, a queued player who goes
  * first (any member, or anyone when this player is not a member) is let in before them.
  */
-export const mayTakeSeat = (key: string | null, member: boolean, online: number, entries: Waiting[], now: number) => {
+export const mayTakeSeat = (key: string | null, member: boolean, online: number, entries: Waiting[], now: number, seats: Seats = WORLD_SEATS) => {
   const held = entries.filter(e => e.key !== key && e.offerUntil > now).length
-  if (online + held >= seatLimit(member)) return false
+  if (online + held >= seatLimit(member, seats)) return false
   const mine = key ? entries.find(e => e.key === key) : undefined
   if (mine && mine.offerUntil > now) return true
   return !entries.some(e => e.key !== key && e.offerUntil <= now && (e.member || !member))

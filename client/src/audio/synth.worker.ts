@@ -14,22 +14,27 @@ export type SynthJob = { id: number } & (
   | { kind: 'step'; material: StepKind; variant: number }
   | { kind: 'effect'; name: EffectName }
 )
-export type SynthRequest = { sampleRate: number; jobs: SynthJob[] }
+/** minRate: the lowest buffer rate the real context takes (0: any; an old Safari's 22.05 kHz) */
+export type SynthRequest = { sampleRate: number; minRate: number; jobs: SynthJob[] }
 /** rate: the samples' own (block sounds are made at a lower one than the context's) */
 export type SynthResult = { id: number; samples: Float32Array<ArrayBuffer>; rate: number }
 
-/** what the recipes use of an AudioContext: its rate and plain one-channel buffers (at any rate) */
-const fakeContext = (sampleRate: number) =>
+/**
+ * what the recipes use of an AudioContext: its rate and plain one-channel buffers, refusing a rate
+ * the real one would (the samples go into one of its buffers at that rate)
+ */
+const fakeContext = (sampleRate: number, minRate: number) =>
   ({
     sampleRate,
     createBuffer: (_channels: number, length: number, rate: number) => {
+      if (rate < minRate) throw new RangeError(`sample rate ${rate} under ${minRate}`)
       const data = new Float32Array(length)
       return { getChannelData: () => data, sampleRate: rate }
     }
   }) as unknown as BaseAudioContext
 
 self.onmessage = (e: MessageEvent<SynthRequest>) => {
-  const ctx = fakeContext(e.data.sampleRate)
+  const ctx = fakeContext(e.data.sampleRate, e.data.minRate)
   for (const job of e.data.jobs) {
     const buf =
       job.kind === 'hit'

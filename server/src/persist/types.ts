@@ -43,9 +43,9 @@ export type WorldRecord = {
   /** One Block worlds: the players' islands (sim/oneblock.ts OneBlock.toJSON) */
   oneblock?: unknown
 }
-export type WorldMode = 'survival' | 'creative' | 'oneblock'
+export type WorldMode = 'survival' | 'creative' | 'oneblock' | 'lava'
 /** a stored / sent mode, cleaned (anything else is survival) */
-export const worldModeOf = (m: unknown): WorldMode => (m === 'creative' || m === 'oneblock' ? m : 'survival')
+export const worldModeOf = (m: unknown): WorldMode => (m === 'creative' || m === 'oneblock' || m === 'lava' ? m : 'survival')
 /** a stored / sent difficulty for a world of this mode (only Survival can be Peaceful) */
 export const worldDifficultyOf = (mode: WorldMode, d: unknown): Difficulty => (mode === 'survival' ? difficultyOf(d) : 'normal')
 

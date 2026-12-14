@@ -177,5 +177,35 @@ export const LOOT: LootTable[] = [
       { item: 'diamond', min: 1, max: 2, chance: 0.15 },
       { item: 'iron_pickaxe', chance: 0.12, enchant: 16 }
     ]
+  },
+
+  // Lava Survival: the loot chests put in each round's arena (rooms/lavaOres.ts), rolled as the round's
+  // land is made: food, wood for tools, blocks to build up with, and now and then something to fight for
+  {
+    id: 'chests/lava_arena',
+    entries: [
+      { item: 'bread', min: 2, max: 4, chance: 0.75 },
+      { item: 'cooked_beef', min: 1, max: 3, chance: 0.35, pool: 'meat' },
+      { item: 'cooked_porkchop', min: 1, max: 3, chance: 0.35, pool: 'meat' },
+      { item: 'apple', min: 1, max: 3, chance: 0.4 },
+      { item: 'stick', min: 2, max: 6, chance: 0.5 },
+      { item: 'oak_planks', min: 4, max: 12, chance: 0.5 },
+      { item: 'cobblestone', min: 8, max: 24, chance: 0.45 },
+      { item: 'iron_ingot', min: 1, max: 4, chance: 0.45 },
+      { item: 'diamond', chance: 0.1 },
+      { item: 'arrow', min: 4, max: 12, chance: 0.3 },
+      { item: 'bow', chance: 0.15 },
+      { item: 'stone_sword', chance: 0.25, pool: 'blade' },
+      { item: 'iron_sword', chance: 0.1, pool: 'blade' },
+      { item: 'shield', chance: 0.12 },
+      { item: 'iron_helmet', chance: 0.1, pool: 'armour' },
+      { item: 'iron_chestplate', chance: 0.08, pool: 'armour' },
+      { item: 'iron_leggings', chance: 0.08, pool: 'armour' },
+      { item: 'iron_boots', chance: 0.1, pool: 'armour' },
+      { item: 'gilded_apple', chance: 0.1 },
+      { item: 'splash_potion_healing', chance: 0.08, pool: 'potion' },
+      { item: 'potion_swiftness', chance: 0.08, pool: 'potion' },
+      { item: 'potion_leaping', chance: 0.08, pool: 'potion' }
+    ]
   }
 ]

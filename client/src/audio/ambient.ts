@@ -7,6 +7,11 @@
  * Weather (weather/index.ts): rain is a loop of filtered noise (muffled under a roof, a deeper roar in
  * a storm) with drops pattering now and then; snow brings a soft wind; thunder rolls in after each
  * flash of lightning, later and quieter the further away it struck. All updated twice a second at most.
+ *
+ * Lava Survival (lava/index.ts): the rising lava boils under the player: a seamless bed of rumble and
+ * small bubbles, and big bubbles bursting on it now and then at different sizes (both made in the synth
+ * worker: lavaFx.ts), louder and clearer the closer it comes (and busier in the final flood). Until
+ * they are made, a noise loop and gliding blubs stand in. Updated a few times a second at most.
  */
 
 export type Place = 'day' | 'night' | 'cave' | 'none'
@@ -29,6 +34,14 @@ export class Ambient {
   private snow = 0
   private storm = 0
   private covered = false
+  /** the lava's boil: its loop (made when the lava first comes near) and how near it is, 0..1 */
+  private boilLoop: { src: AudioBufferSourceNode; gain: GainNode; lp: BiquadFilterNode; bed: boolean } | null = null
+  private boilNoise: AudioBuffer | null = null
+  private lava = 0
+  private flood = false
+  /** the boil made in the synth worker (lavaFx.ts): its bed (a seamless loop) and a big bubble bursting */
+  private bed: AudioBuffer | null = null
+  private pop: AudioBuffer | null = null
 
   constructor(private readonly ctx: BaseAudioContext, destination: AudioNode) {
     this.out = ctx.createGain()
@@ -76,6 +89,17 @@ export class Ambient {
     const r = Math.random()
     // drops on leaves and the ground near by (out of doors)
     if (this.rain > 0.15 && !this.covered && this.place !== 'cave') for (let i = 0; i < 2 + this.storm * 2; i++) if (Math.random() < this.rain * 0.8) this.patter(t + Math.random() * 0.35)
+    // the lava under the player (Lava Survival): bubbles bursting, a spit now and then, more the nearer it is
+    // (by the square of nearness, as the loop: now and then from well over it, busy at the feet)
+    if (this.lava > 0.05) {
+      const busy = this.lava * this.lava * (this.flood ? 1.4 : 1)
+      if (this.pop) {
+        for (let i = 0; i < 2; i++) if (Math.random() < busy * 0.5) this.burst(t + Math.random() * 0.38)
+      } else {
+        for (let i = 0; i < 3; i++) if (Math.random() < busy * 0.45) this.blub(t + Math.random() * 0.38)
+        if (Math.random() < busy * 0.3) this.spit(t + Math.random() * 0.38)
+      }
+    }
     // birds keep quiet in the rain
     if (this.rain > 0.2 || this.snow > 0.3) {
       if (this.place === 'cave' && r < 0.12) this.drip(t)
@@ -277,6 +301,157 @@ export class Ambient {
       c.start(t, Math.random() * 0.5)
       c.stop(t + 0.4)
     }
+  }
+
+  /**
+   * Lava Survival (lava/index.ts, a few times a second at most): how near the lava is under the player,
+   * 0 (far, or none) .. 1 (at the feet), and the final flood on. The boil's loop starts as the lava comes
+   * near and stops a while after it is far again; tick() adds the bubbles.
+   */
+  setLava(near: number, flood: boolean) {
+    const ctx = this.ctx
+    const now = ctx.currentTime
+    this.lava = near
+    this.flood = flood
+    if (near > 0.01 && !this.boilLoop) {
+      const src = ctx.createBufferSource()
+      src.buffer = this.bed ?? this.boil()
+      src.loop = true
+      const lp = ctx.createBiquadFilter()
+      lp.type = 'lowpass'
+      lp.frequency.value = 300
+      lp.Q.value = 0.9
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      src.connect(lp).connect(gain).connect(this.out)
+      src.start(now, Math.random() * 2)
+      this.boilLoop = { src, gain, lp, bed: !!this.bed }
+    }
+    const loop = this.boilLoop
+    if (!loop) return
+    // swelling with the square of nearness: a far murmur, a roar at the feet (more so in the flood); the
+    // bed's bubbles come through clearer the nearer it is (from far: its rumble)
+    if (loop.bed) {
+      loop.gain.gain.setTargetAtTime(near * near * (flood ? 0.15 : 0.1), now, 0.5)
+      loop.lp.frequency.setTargetAtTime(700 + near * near * 3300 + (flood ? 800 : 0), now, 0.5)
+    } else {
+      loop.gain.gain.setTargetAtTime(near * near * (flood ? 0.2 : 0.14), now, 0.5)
+      loop.lp.frequency.setTargetAtTime(260 + near * 340 + (flood ? 120 : 0), now, 0.5)
+    }
+    if (near <= 0.01) {
+      this.boilLoop = null
+      loop.gain.gain.setTargetAtTime(0, now, 0.6)
+      loop.src.stop(now + 4)
+    }
+  }
+
+  /** the boil's sound made ahead (audio/index.ts, in a quiet moment), not as the lava first comes near */
+  warmLava() {
+    if (!this.bed) this.boil()
+  }
+
+  /** the boil's own sounds from the synth worker (lavaFx.ts), as they are made (audio/index.ts) */
+  setLavaSound(name: 'lava_bed' | 'lava_pop', buffer: AudioBuffer) {
+    if (name === 'lava_bed') this.bed = buffer
+    else this.pop = buffer
+  }
+
+  /** a big bubble bursting on the lava (lavaFx.ts), a different size each time: bigger is lower and slower */
+  private burst(t: number) {
+    const ctx = this.ctx
+    const s = ctx.createBufferSource()
+    s.buffer = this.pop
+    s.playbackRate.value = 0.6 + Math.random() * 0.9
+    const g = ctx.createGain()
+    g.gain.value = (0.05 + Math.random() * 0.07) * (0.25 + 0.75 * this.lava)
+    s.connect(g).connect(this.out)
+    s.start(t)
+  }
+
+  /**
+   * the boil's sound, made once: deep noise (white noise summed, leaking: most of it under ~100 Hz)
+   * swelling and sinking a few times a second, a burble; 2.6 s (a shorter loop is heard repeating), its
+   * end blended into its start so the loop has no seam. At 8000 samples a second (it is filtered under
+   * 720 Hz anyway): a sixth of the work and memory of the context's rate (it is made on the main thread)
+   */
+  private boil() {
+    if (this.boilNoise) return this.boilNoise
+    // (8000 is in every browser's range today; an old one that refuses it gets the context's own rate)
+    let sr = 8000
+    let buf: AudioBuffer
+    try {
+      buf = this.ctx.createBuffer(1, Math.floor(sr * 2.6), sr)
+    } catch {
+      sr = this.ctx.sampleRate
+      buf = this.ctx.createBuffer(1, Math.floor(sr * 2.6), sr)
+    }
+    const len = Math.floor(sr * 2.6)
+    const fade = Math.floor(sr * 0.25)
+    const d = buf.getChannelData(0)
+    const tail = new Float32Array(fade)
+    // the noise's leak: most of it under ~100 Hz, at any rate
+    const leak = Math.exp((-2 * Math.PI * 100) / sr)
+    let seed = 31
+    let y = 0
+    let sum = 0
+    for (let i = 0; i < len + fade; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      y = y * leak + ((seed / 4294967296) * 2 - 1)
+      // (the swells go round a whole number of times in the loop: 7 and 11 in 2.6 s)
+      const s = (i % len) / sr
+      const swell = 0.45 + 0.55 * Math.abs(Math.sin((Math.PI * 7 * s) / 2.6) * Math.sin((Math.PI * 11 * s) / 2.6 + 1))
+      const v = y * swell
+      if (i < len) {
+        d[i] = v
+        sum += v * v
+      } else tail[i - len] = v
+    }
+    for (let i = 0; i < fade; i++) d[i] = d[i] * (i / fade) + tail[i] * (1 - i / fade)
+    // to a steady loudness, whatever the noise came out as
+    const k = 0.5 / Math.sqrt(sum / len)
+    for (let i = 0; i < len; i++) d[i] *= k
+    this.boilNoise = buf
+    return buf
+  }
+
+  /** a bubble bursting on the lava: a low blub gliding up */
+  private blub(t: number) {
+    const ctx = this.ctx
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    const f = 150 + Math.random() * 210
+    const len = 0.05 + Math.random() * 0.07
+    o.frequency.setValueAtTime(f, t)
+    o.frequency.exponentialRampToValueAtTime(f * (2 + Math.random() * 1.5), t + len)
+    g.gain.setValueAtTime(0, t)
+    g.gain.linearRampToValueAtTime((0.04 + Math.random() * 0.04) * (0.2 + 0.8 * this.lava), t + 0.006)
+    g.gain.exponentialRampToValueAtTime(0.0005, t + len + 0.04)
+    o.connect(g).connect(this.out)
+    o.start(t)
+    o.stop(t + len + 0.05)
+  }
+
+  /** the lava spitting: one to three tiny dry clicks */
+  private spit(t: number) {
+    const ctx = this.ctx
+    const s = ctx.createBufferSource()
+    s.buffer = this.noise
+    const f = ctx.createBiquadFilter()
+    f.type = 'highpass'
+    f.frequency.value = 1800
+    const g = ctx.createGain()
+    g.gain.value = 0
+    const v = 0.045 * (0.2 + 0.8 * this.lava)
+    const n = 1 + Math.floor(Math.random() * 3)
+    let at = t
+    for (let i = 0; i < n; i++) {
+      g.gain.setValueAtTime(v, at)
+      g.gain.exponentialRampToValueAtTime(0.0005, at + 0.012)
+      at += 0.03 + Math.random() * 0.06
+    }
+    s.connect(f).connect(g).connect(this.out)
+    s.start(t, Math.random() * 0.7)
+    s.stop(at + 0.02)
   }
 
   /** one drop: a tiny high tick */

@@ -419,10 +419,11 @@ export const MOB_MODELS: Record<string, MobModel> = {
   // ashen husk: a burnt figure (a zombie's shape)
   18: { texSize: [[64, 64]], glow: 0.12, parts: ZOMBIE_PARTS },
   // ---- content phase 10: townsfolk and raiders
-  // townsfolk (14 skins of 64x64: no work, then each profession's clothes, hat and apron)
-  19: { texSize: [[64 * 14, 64]], variants: 14, parts: TOWN_PARTS },
+  // townsfolk (14 skins of 64x64: no work, then each profession's clothes, hat and apron), in two rows
+  // of seven: 448 x 128, inside the 512 px a texture may be on a phone (one row was 896 wide)
+  19: { texSize: [[64 * 7, 128]], variants: 14, variantRows: 2, parts: TOWN_PARTS },
   // hollow townsfolk: the same clothes, rotten, reaching
-  20: { texSize: [[64 * 14, 64]], variants: 14, parts: HOLLOW_PARTS },
+  20: { texSize: [[64 * 7, 128]], variants: 14, variantRows: 2, parts: HOLLOW_PARTS },
   // marauder: grey-faced, a dark coat, a bow; a captain carries a banner on its back
   21: { texSize: [[64, 64]], parts: [...RAIDER_BODY, BOW] },
   '21c': { texSize: [[64, 64]], parts: [...RAIDER_BODY, BOW, BANNER], painter: '21' },
@@ -526,7 +527,7 @@ export const modelKey = (type: number, flags: number, variant = 0) => {
   return TYPE_KEYS[type] ?? (TYPE_KEYS[type] = String(type))
 }
 
-const skinTexture = (canvas: HTMLCanvasElement) => {
+export const skinTexture = (canvas: HTMLCanvasElement) => {
   const t = new THREE.CanvasTexture(canvas)
   t.magFilter = THREE.NearestFilter
   t.minFilter = THREE.NearestFilter
@@ -535,8 +536,11 @@ const skinTexture = (canvas: HTMLCanvasElement) => {
   return t
 }
 
-/** the walk in the vertex shader: parts turn about their hinge by sin(phase) * swing * amplitude */
-const addWalk = (m: THREE.MeshLambertMaterial) => {
+/**
+ * the walk in the vertex shader: parts turn about their hinge by sin(phase) * swing * amplitude (also
+ * other players' box stand-ins: network/playerModel.ts)
+ */
+export const addWalk = (m: THREE.MeshLambertMaterial) => {
   m.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace(

@@ -30,6 +30,7 @@ import { BLOCK_DATA, ITEM_REGISTRY, RECIPE_REGISTRY, resolveIngredient } from '.
 import { RECIPE_BY_ID, consumeGrid, matchRecipe } from './crafting.ts'
 import { BACKPACK, BACKPACK_SIZE, FOOD, durabilityOf, isKnownItem, maxStackOf } from './items.ts'
 import { countItems, planCraft } from './recipebook.ts'
+import { quickCraft } from './quickcraft.ts'
 import {
   AZURITE,
   altarOffers,
@@ -78,6 +79,8 @@ export type InvOp =
   | { op: 'fill'; recipe: string; size: 2 | 3; all: boolean }
   /** stonecutter: one input from the inventory becomes the recipe's result (all = every input) */
   | { op: 'cut'; recipe: string; all: boolean }
+  /** Lava Survival's Quick Craft: a crafting table or a tool straight from the inventory (quickcraft.ts) */
+  | { op: 'quick'; id: string }
   | { op: 'openPack' }
   /** put on the held armour piece (swaps with what is worn there) */
   | { op: 'wear' }
@@ -642,6 +645,8 @@ const fillGrid = (inv: Inventory, recipeId: string, size: 2 | 3, all: boolean) =
 export type InvContext = {
   /** a crafting table is within reach (3x3 crafting) */
   tableNear: boolean
+  /** Quick Craft is on (Lava Survival rooms) */
+  quickCraft?: boolean
   /** stacks that did not fit back into the inventory (closing a screen) */
   spill?: (stacks: ItemStack[]) => void
   /** the slots of the chest the player has open (checked by the caller: a chest within reach) */
@@ -824,6 +829,9 @@ export const applyInvOp = (inv: Inventory, op: InvOp, ctx: InvContext): boolean 
       if ((op.size !== 2 && op.size !== 3) || typeof op.recipe !== 'string' || locked >= 0) return false
       if (op.size === 3 && !ctx.tableNear) return false
       if (!fillGrid(inv, op.recipe, op.size, !!op.all)) return false
+      break
+    case 'quick':
+      if (!ctx.quickCraft || locked >= 0 || !quickCraft(inv, op.id, ctx.spill)) return false
       break
     case 'cut':
       if (typeof op.recipe !== 'string' || locked >= 0 || !ctx.cutterNear) return false

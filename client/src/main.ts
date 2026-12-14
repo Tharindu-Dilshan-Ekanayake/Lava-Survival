@@ -19,6 +19,7 @@ import FirstPersonHand, { type HandState } from './hand'
 import BlockParticles from './particles'
 import Drips from './world/drips'
 import Beams from './beams'
+import LavaMode from './lava'
 import GhostEdge from './ghostEdge'
 import type { EffectName } from './audio/effects'
 import { isCinder } from '../../server/src/sim/cinder.ts'
@@ -142,6 +143,16 @@ bootStep('Preparing menu...', 95)
 const ui = new UI(terrain, control, network, world, renderer)
 performance.mark('mb:ui')
 
+// Lava Survival: the rising lava, the border, the match's screens (lava/index.ts)
+const lava = new LavaMode(scene, control, {
+  go: (x, y, z, to) => ui.lavaGo(x, y, z, to),
+  out: (title, sub) => ui.hud.setDeathText(title, sub),
+  ended: () => {
+    if (ui.playing && ui.hud.deathOpen) ui.hud.respawnNow()
+  }
+})
+network.onRoom = room => lava.attach(room)
+
 // the first-person hand: the avatar's own arm and the held item, drawn over the world
 const hand = new FirstPersonHand(renderer, (x, y, z) => terrain.getBlock(x, y, z), camera)
 scene.add(hand.anchor)
@@ -208,7 +219,7 @@ ui.oneBlock.onNews = news => {
   const setCreative = world.setCreative.bind(world)
   world.setCreative = on => {
     setCreative(on)
-    feats.creative = on
+    feats.creative = on || lava.active
   }
 }
 {
@@ -246,7 +257,8 @@ network.onDaily = m => {
   if (m.claimed) rewarded(m.day, m.streak)
 }
 const offerDaily = () => {
-  if (dailyOffered || !ui.playing || ui.anyScreenOpen()) return
+  // Lava Survival: no gift popup (a round empties the inventory, and a popup in a match is in the way)
+  if (dailyOffered || !ui.playing || ui.anyScreenOpen() || lava.active) return
   // a first ever session is for finding the feet: the gift waits for the next time
   try {
     if (!localStorage.getItem('minebuild-played')) {
@@ -739,6 +751,17 @@ let lastTick = 0
   skyMood.drift = drift
   skyMood.vision = world.effects.level('night_vision') > 0
   skyMood.dark = world.effects.level('darkness') > 0
+  // Lava Survival: on only in a match room (mode 3); its death screen says the player is out
+  const inLava = ui.playing && network.connected && network.room?.state?.mode === 3
+  if (inLava !== lava.active) {
+    lava.setActive(inLava)
+    ui.hud.deathTitle = inLava ? "YOU'RE OUT!" : 'You died!'
+    ui.hud.respawnLabel = inLava ? 'Back to Lobby' : 'Respawn'
+    // the survival feats are not Lava Survival's (its build zone hands out logs, planks, stone...):
+    // only the exploration ones count there, as in Creative
+    feats.creative = inLava || world.creative
+  }
+  lava.update(delta)
   const eye = control.eyeInWater ? 'water' : control.eyeInLava ? 'lava' : 'air'
   if ((caveTimer -= delta) <= 0) {
     caveTimer = 0.25
@@ -852,5 +875,7 @@ let lastTick = 0
     }
     boxity.loadingEnd()
     bootDone()
+    // Lava Survival: no play button, the game joins a match by itself (a ?roomId= link joins its own room)
+    if (!new URLSearchParams(location.search).get('roomId')) ui.autoJoin()
   }
 })()

@@ -772,7 +772,7 @@ export default class GameWorld {
       const altar = this.altarCtx(op)
       const chestRule = this.chestRule()
       this.predict(
-        inv => applyInvOp(inv, op, { tableNear: true, cutterNear: true, altar, anvilNear: true, grindstoneNear: true, smithingNear: true, chest: this.chest?.slots ?? null, chestRule }),
+        inv => applyInvOp(inv, op, { tableNear: true, quickCraft: true, cutterNear: true, altar, anvilNear: true, grindstoneNear: true, smithingNear: true, chest: this.chest?.slots ?? null, chestRule }),
         seq => this.network.sendInv(seq, op)
       )
       if (op.op === 'close') this.chest = null

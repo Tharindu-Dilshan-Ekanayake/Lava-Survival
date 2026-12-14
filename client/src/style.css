@@ -4406,3 +4406,189 @@ body.mobile.portrait .toast { top: max(28%, calc(206px + var(--safe-t, 0px) + 46
 body.mobile:not(.portrait) .hud-notes { max-width: 34vw; top: 58px; }
 body.mobile:not(.portrait) .goal-hud em { display: none; }
 body.mobile:not(.portrait):has(> .fps:not(.hidden)) .hud-notes { top: 94px; }
+
+/* ================================================================ Lava Survival (src/lava) */
+/* the title: no play button, the game joins a match by itself (UI.autoJoin); the other modes stay in
+   the code, out of sight */
+.menu.lava-title .mode-pick,
+.menu.lava-title .mode-back,
+.menu.start.lava-title #quick-join,
+.menu.start.lava-title #multiplayer,
+.menu.start.lava-title #play,
+.menu.start.lava-title #private-server { display: none !important; }
+/*
+ * Lava Survival wears the classic blocky-sandbox colours: stone grey, white words with a dark grey drop
+ * shadow (the colour at a quarter of its brightness, one pixel down and right), yellow for what to read
+ * first, gold and red for numbers, dark glass behind words over the world. No glows, no gradients.
+ */
+/* where the play button was: how the join goes ("Finding a match..."; after leaving "Tap anywhere...") */
+.join-status { display: none; }
+.menu.start.lava-title .join-status:not(.hidden) {
+  display: block;
+  box-sizing: border-box;
+  width: min(380px, 90vw);
+  margin: 0 0 14px;
+  padding: 12px 16px 10px;
+  background: rgba(0, 0, 0, 0.6);
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 2px #5a5a5a;
+  color: #fff;
+  font-size: 1.15rem;
+  text-shadow: 2px 2px 0 #3f3f3f;
+  /* opacity only: the compositor runs it, the title is never repainted for it */
+  animation: join-pulse 1.6s ease-in-out infinite;
+}
+.menu.start.lava-title .join-status.bad { color: #ff5555; text-shadow: 2px 2px 0 #3f1515; animation: none; }
+@keyframes join-pulse { 50% { opacity: 0.72; } }
+/* "Click to play": over the world the game joined by itself, until it is clicked (never in the click's way) */
+.click-play {
+  position: fixed;
+  left: 50%;
+  top: 56%;
+  z-index: 5;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 1.1rem;
+  text-shadow: 2px 2px 0 #3f3f3f;
+  pointer-events: none;
+  animation: join-pulse 1.6s ease-in-out infinite;
+}
+/* (the inventory opened with E before the first click: the hint gives way; the screen comes first in the
+   page, so a sibling rule does it, no :has) */
+.inv-screen:not(.hidden) ~ .click-play { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .menu.start.lava-title .join-status, .click-play { animation: none; }
+}
+/* the logo: carved stone (a light grey face, a dark edge, its depth in darker greys below) */
+.logo.lava { color: #3d3d3d; text-shadow: 0 3px 0 #333, 0 6px 0 #292929, 0 9px 0 #1e1e1e, 0 12px 0 #131313, 0 18px 24px rgba(0, 0, 0, 0.5); }
+.logo.lava::after { color: #bdbdbd; text-shadow: 0 -2px 0 #e4e4e4, 0 2px 0 #858585, -2px 0 0 #1c1c1c, 2px 0 0 #1c1c1c, 0 -4px 0 #1c1c1c; }
+/* the line under it: yellow words, no box */
+.tagline.lava { padding: 0; background: none; border: 0; box-shadow: none; color: #ffff55; font-size: clamp(15px, 1.9vw, 22px); text-shadow: 2px 2px 0 #3f3f15; }
+/* buttons: lighter stone, a white frame and pale yellow words under the pointer (in place of the green) */
+.menu.start.lava-title .button:hover,
+body.lava-mode .button:hover {
+  background: linear-gradient(#a3a3a3, #858585);
+  border-color: #d6d6d6 #555 #555 #d6d6d6;
+  box-shadow: 0 0 0 2px #fff, 0 4px 0 2px rgba(0, 0, 0, 0.35);
+  color: #ffffa0;
+}
+
+/* in a match: the minimap and the goal line give their corner to the sidebar */
+body.lava-mode .minimap,
+body.lava-mode .goal-hud { display: none !important; }
+.lava-ui.hidden { display: none; }
+.lava-ui { pointer-events: none; user-select: none; }
+.lava-side {
+  position: fixed;
+  z-index: 2;
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  min-width: 170px;
+  max-width: 42vw;
+  padding: 6px 10px 8px;
+  color: #fff;
+  font-size: 15px;
+  line-height: 1.35;
+  /* a scoreboard: dark glass, no frame */
+  background: rgba(0, 0, 0, 0.42);
+  text-shadow: 2px 2px 0 #3f3f3f;
+}
+.ls-lines div:first-child { color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
+.ls-next { color: #ff5555; text-shadow: 2px 2px 0 #3f1515; }
+/* POINTS: a darker band across the board, the title in the middle */
+.ls-title { margin: 6px -10px 3px; padding: 2px 10px 1px; background: rgba(0, 0, 0, 0.3); text-align: center; color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; font-size: 13px; letter-spacing: 0.1em; }
+.ls-board { margin: 0; padding: 0 0 0 20px; font-size: 13px; }
+.ls-board li { display: list-item; }
+.ls-board li span { display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.ls-board li b { float: right; margin-left: 10px; font-weight: normal; color: #ff5555; text-shadow: 2px 2px 0 #3f1515; }
+.ls-board li.out { color: #aaa; text-shadow: 2px 2px 0 #2a2a2a; opacity: 0.7; text-decoration: line-through; }
+
+.lava-banner {
+  position: fixed;
+  z-index: 2;
+  left: 50%;
+  top: 22%;
+  transform: translate(-50%, 0) scale(0.9);
+  text-align: center;
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.35s, transform 0.35s;
+  white-space: nowrap;
+}
+.lava-banner.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.lb-title { font-size: clamp(26px, 4.6vw, 54px); letter-spacing: 0.05em; color: #fff; text-shadow: 0.08em 0.08em 0 #3f3f3f, 0 0 12px rgba(0, 0, 0, 0.3); }
+.lb-sub { margin-top: 6px; font-size: clamp(13px, 1.6vw, 18px); color: #ffff55; text-shadow: 2px 2px 0 #3f3f15, 0 0 8px rgba(0, 0, 0, 0.35); }
+
+.lava-toasts { position: fixed; z-index: 2; left: 50%; top: 58%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.lava-toast { color: #ffff55; font-size: 20px; text-shadow: 2px 2px 0 #3f3f15; animation: lava-toast 1.8s ease-out forwards; }
+@keyframes lava-toast { 0% { opacity: 0; transform: translateY(10px) scale(0.9); } 15% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-18px); } }
+
+.lava-result {
+  position: fixed;
+  z-index: 3;
+  left: 50%;
+  top: 26%;
+  transform: translateX(-50%);
+  padding: 18px 34px 20px;
+  text-align: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 2px #5a5a5a;
+  text-shadow: 2px 2px 0 #3f3f3f;
+}
+.lava-result.hidden { display: none; }
+.lr-title { font-size: clamp(24px, 4vw, 44px); color: #ffff55; text-shadow: 0.08em 0.08em 0 #3f3f15; }
+.lr-sub { margin-top: 4px; font-size: 18px; color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
+.lr-mine { margin-top: 12px; font-size: 15px; color: #fff; }
+.death .death-sub { margin: -18px 0 24px; font-size: 1.2rem; text-shadow: 2px 2px 0 #3f0000; }
+.death .death-sub.hidden { display: none; }
+
+body.mobile .lava-side { font-size: 12px; min-width: 130px; padding: 5px 8px 6px; top: calc(56px + env(safe-area-inset-top, 0px)); }
+body.mobile .ls-board { font-size: 11px; }
+body.mobile .ls-title { margin-inline: -8px; padding-inline: 8px; }
+@media (max-height: 520px) { .lava-side { font-size: 12px; min-width: 130px; } .lava-banner { top: 14%; } }
+
+/* Quick Craft (ui/inventory, sim/quickcraft.ts): on top of the inventory screen, only in a match. Four
+   stone buttons (crafting table, pickaxe, axe, sword): the item, its name, its recipe as small pictures */
+.quick-craft { display: none; margin-bottom: 8px; }
+body.lava-mode .quick-craft { display: block; }
+.qc-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.qc-btn {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  row-gap: 2px;
+  align-items: center;
+  min-width: 0;
+  padding: 5px 6px;
+  font-family: inherit;
+  text-align: left;
+  color: #fff;
+  background: #727272;
+  border: 2px solid;
+  border-color: #a4a4a4 #545655 #545655 #a4a4a4;
+  box-shadow: 0 0 0 2px #000;
+  text-shadow: 2px 2px 0 #3f3f3f;
+  cursor: pointer;
+}
+.qc-btn .icon { grid-row: 1 / span 2; width: 32px; height: 32px; image-rendering: pixelated; }
+.qc-name { font-size: 12px; line-height: 1.1; overflow: hidden; }
+.qc-cost { display: flex; flex-wrap: wrap; gap: 2px 7px; font-size: 11px; }
+.qc-need { display: inline-flex; align-items: center; gap: 2px; }
+.qc-need img { width: 14px; height: 14px; image-rendering: pixelated; }
+.qc-btn.can:hover { background: #8c8c8c; border-color: #d6d6d6 #555 #555 #d6d6d6; box-shadow: 0 0 0 2px #fff; color: #ffffa0; }
+.qc-btn.can:active { transform: translateY(1px); }
+.qc-btn:not(.can) { opacity: 0.55; cursor: default; }
+.qc-btn.done { opacity: 0.75; }
+@media (max-height: 520px) {
+  .quick-craft { margin-bottom: 4px; }
+  .qc-btn { padding: 3px 4px; grid-template-columns: 24px 1fr; }
+  .qc-btn .icon, .inv-screen .qc-btn .icon { width: 24px; height: 24px; }
+  .qc-name { font-size: 10px; }
+  .qc-cost { font-size: 10px; }
+  .qc-need img { width: 11px; height: 11px; }
+}

@@ -9,9 +9,9 @@
     />
     <meta
       name="description"
-      content="MineBuild: an original voxel survival game made with Three.js + TypeScript. Build, mine and survive in your browser!"
+      content="Lava Survival: punch trees, build up, fight and outlast the rising lava. A voxel battle game in your browser."
     />
-    <title>MineBuild</title>
+    <title>Lava Survival</title>
     <!-- Boxity SDK: loads beside the game's own code (async: on a slow phone it took 2 s, and held the game's script back all that time). The game starts its engine meanwhile and waits for it (window.__sdkLoad) only before its first SDK call (boxity.init in src/main.ts) -->
     <script>window.__sdkLoad = new Promise(function (done) { window.__sdkLoaded = done })</script>
     <script async src="https://sdk.bloxity.io/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
@@ -69,7 +69,7 @@
       <div class="stars"></div>
       <div class="hills"></div>
       <div class="scene"><div class="cube"><i class="t"></i><i class="s f"></i><i class="s b"></i><i class="s l"></i><i class="s r"></i></div></div>
-      <h1>MINEBUILD</h1>
+      <h1>LAVA SURVIVAL</h1>
       <div class="bar"><div></div></div>
       <div class="step">Loading...</div>
       <div class="tip"></div>
@@ -101,7 +101,7 @@
           clearInterval(window.__bootTimer)
           var gone = [b.querySelector('.bar'), b.querySelector('.tip')]
           for (var i = 0; i < gone.length; i++) if (gone[i]) gone[i].parentNode.removeChild(gone[i])
-          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run MineBuild.'
+          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run Lava Survival.'
           var help = why === 'webgl'
             ? ['Turn on hardware acceleration in the browser settings', 'Update the browser (Chrome, Edge, Safari or Firefox)', 'Close other tabs and apps, then reload', 'Or try another browser or device']
             : ['Update the browser to its newest version', 'Or open the game in Chrome, Edge, Safari or Firefox', 'On a phone or tablet: update the system (iOS 15 or newer, a recent Android)']
@@ -124,8 +124,8 @@
     <script type="module" src="./src/main.ts"></script>
     <div class="menu start">
       <div class="title-logo">
-        <h1 class="logo" data-text="MINEBUILD">MINEBUILD</h1>
-        <div class="tagline">Villages, trading &amp; raids!</div>
+        <h1 class="logo lava" data-text="LAVA SURVIVAL">LAVA SURVIVAL</h1>
+        <div class="tagline lava">The floor is lava. Literally.</div>
       </div>
       <div id="player-badge" class="player-badge hidden">
         <img id="player-pfp" class="player-pfp" alt="" />
@@ -147,7 +147,7 @@
       </div>
       <button id="exit" class="button">Exit</button>
       <div id="online-count" class="online-count hidden"><i></i><span></span></div>
-      <div class="menu-foot"><span>Update 10: Villages &amp; Raids</span><span>An original voxel survival game</span></div>
+      <div class="menu-foot"><span>Season 1: Rising Lava</span><span>Build up. Fight. Survive.</span></div>
     </div>
 
     <div class="features hidden" role="dialog" aria-modal="true" aria-labelledby="guide-title">

@@ -108,6 +108,7 @@ export default class Hud {
     this.death.className = 'death hidden'
     this.death.innerHTML = `
       <h2>You died!</h2>
+      <p class="death-sub hidden"></p>
       <button id="respawn" class="button" disabled>Respawn</button>
       <button id="death-menu" class="button">Title Screen</button>`
     document.body.appendChild(this.death)
@@ -261,9 +262,10 @@ export default class Hud {
    * button waits for its countdown; outside Boxity the countdown is 0.
    */
   showDeath() {
+    this.setDeathText(this.deathTitle, '')
     this.death.classList.remove('hidden')
     this.respawnButton.disabled = true
-    this.respawnButton.textContent = 'Respawn'
+    this.respawnButton.textContent = this.respawnLabel
     this.unsubCountdown?.()
     const sdk = boxity.sdk
     // (ads off: the game's own screen, Respawn at once)
@@ -271,7 +273,7 @@ export default class Hud {
       this.deathHandle = sdk.deathScreen.show()
       this.unsubCountdown = this.deathHandle.onCountdown(n => {
         this.respawnButton.disabled = n > 0
-        this.respawnButton.textContent = n > 0 ? `Respawn in ${n}` : 'Respawn'
+        this.respawnButton.textContent = n > 0 ? `${this.respawnLabel} in ${n}` : this.respawnLabel
       })
     } else {
       this.deathHandle = null
@@ -290,6 +292,16 @@ export default class Hud {
     this.onRespawn?.()
   }
 
+  /** respawn as if the button was pressed (Lava Survival: the round ended while this screen was up) */
+  respawnNow() {
+    if (this.deathHandle) boxity.sdk?.deathScreen.hide()
+    this.deathHandle = null
+    this.death.classList.add('hidden')
+    this.unsubCountdown?.()
+    this.unsubCountdown = null
+    this.onRespawn?.()
+  }
+
   /** Leaving to a menu while dead: hide instead of respawning. */
   hideDeath() {
     this.death.classList.add('hidden')
@@ -299,6 +311,17 @@ export default class Hud {
       boxity.sdk?.deathScreen.hide()
       this.deathHandle = null
     }
+  }
+
+  /** the death screen's heading and its Respawn button's name (Lava Survival: "YOU'RE OUT!", Back to Lobby) */
+  deathTitle = 'You died!'
+  respawnLabel = 'Respawn'
+  /** the death screen's words (the line under the heading: '' = none) */
+  setDeathText(title: string, sub: string) {
+    this.death.querySelector('h2')!.textContent = title
+    const p = this.death.querySelector<HTMLElement>('.death-sub')!
+    p.textContent = sub
+    p.classList.toggle('hidden', !sub)
   }
 
   get deathOpen() {

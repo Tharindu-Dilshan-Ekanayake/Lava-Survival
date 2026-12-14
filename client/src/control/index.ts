@@ -83,6 +83,8 @@ const SNEAK = 1.31
 const MAX_STEP = 0.05
 /** a teleport further than this (blocks, along x or z) may land where the land is not drawn yet (onFar) */
 const FAR_JUMP = 16
+/** Lava Survival's build zone: no block takes longer than this to break (s) */
+const FAST_BREAK = 0.15
 /** how deep inside blocks the body must be to count as stuck (a brush against a wall is not) */
 const UNSTICK_INSET = 0.05
 /** small push-out distances tried first, shortest first, and their directions (up first) */
@@ -169,6 +171,17 @@ export default class Control {
   inLava = false
   eyeInWater = false
   eyeInLava = false
+  /** Lava Survival: the rising lava's surface (y); everything under it is lava. -Infinity: none */
+  lavaSheet = -Infinity
+  /** Lava Survival: the border square (outside it hurts); null: none */
+  border: { cx: number; cz: number; half: number } | null = null
+  private borderTimer = 0
+  /** Lava Survival, on the lobby island: falls do not hurt */
+  safeFall = false
+  /** Lava Survival, in the lobby's build zone: every block breaks quickly (its blocks are free) */
+  fastBreak = false
+  /** Lava Survival: may the player change the block at (x, y, z)? (no: not dug, not put there). null: anywhere */
+  editGate: ((x: number, y: number, z: number) => boolean) | null = null
   air = AIR_MAX
   private drownTimer = 0
   private eyeHeight = EYE_HEIGHT
@@ -1039,6 +1052,7 @@ export default class Control {
       if (PARTNER_DY[id] > 0 && (!REPLACEABLE[this.terrain.getBlock(x, y + 1, z)] || this.blockOverlapsPlayer(x, y + 1, z))) return
     }
     if (!merging && !REPLACEABLE[this.terrain.getBlock(x, y, z)]) return
+    if (this.editGate && !this.editGate(x, y, z)) return
     const below = this.terrain.getBlock(x, y - 1, z)
     // what it stands on: torches on solid blocks, seeds on farmland, saplings and flowers on soil...
     if (!canStand(id, x, y, z, get)) return
@@ -1183,11 +1197,18 @@ export default class Control {
       this.miningKey = key
       this.miningProgress = 0
     }
+    // Lava Survival: a block the match keeps (the lobby outside its build zone, past the arena) is not dug at all
+    if (this.editGate && !this.editGate(t.x, t.y, t.z)) {
+      this.miningProgress = 0
+      this.highlight.setProgress(0)
+      return
+    }
     const tool = this.inventory.held?.id ?? null
     const base = breakSeconds(t.id, tool, enchLevel(this.inventory.held, 'swiftcut'))
     if (!Number.isFinite(base)) return
-    // creative: every block (that can be broken at all) goes at once
-    const seconds = this.survival.creative ? 0 : base / miningFactor(this.inventory.effects, this.now())
+    // creative: every block (that can be broken at all) goes at once; the build zone: quickly
+    const normal = this.survival.creative ? 0 : base / miningFactor(this.inventory.effects, this.now())
+    const seconds = this.fastBreak ? Math.min(FAST_BREAK, normal) : normal
     // every block takes its time to break (flying too), the same in single player and multiplayer
     this.miningProgress += seconds === 0 ? 1 : dt / seconds
     this.highlight.setProgress(Math.min(0.999, this.miningProgress))
@@ -1335,6 +1356,15 @@ export default class Control {
     const eyeLiquid = liquidAt(this.terrain, b.x, this.camera.position.y, b.z)
     this.eyeInWater = eyeLiquid === 1
     this.eyeInLava = eyeLiquid === 2
+    // Lava Survival: under the rising sheet is lava, whatever the block
+    if (b.y + 0.05 < this.lavaSheet) {
+      this.inLava = true
+      this.inWater = false
+    }
+    if (this.camera.position.y < this.lavaSheet) {
+      this.eyeInLava = true
+      this.eyeInWater = false
+    }
 
     // sprint needs food and forward movement
     // flying, Shift goes down (as in the classic games): a double-tapped forward (or the touch stick's
@@ -1499,7 +1529,7 @@ export default class Control {
     } else if (b.onGround) {
       if (this.wasAirborne) {
         const fell = this.fallStart - b.y
-        this.survival.fall(fell, protectionFactor(this.inventory.equip, 'fall'))
+        if (!this.safeFall) this.survival.fall(fell, protectionFactor(this.inventory.equip, 'fall'))
         // landing on farmland from a jump or higher tramples it (Java)
         if (fell > 0.75) {
           const fx = Math.floor(b.x)
@@ -1560,6 +1590,15 @@ export default class Control {
     // lava: 4 damage per half second (survival's hurt cooldown sets the pace); Emberward and Ward lessen it
     const fire = effectLevel(this.inventory.effects, 'fire_resistance', this.now()) ? 0 : protectionFactor(this.inventory.equip, 'fire')
     if (this.inLava && fire > 0) this.survival.damage(Math.max(1, Math.round(4 * fire)))
+    // Lava Survival: outside the border, 2 damage a second
+    const bd = this.border
+    if (bd && (Math.abs(this.body.x - bd.cx) > bd.half || Math.abs(this.body.z - bd.cz) > bd.half)) {
+      this.borderTimer += dt
+      if (this.borderTimer >= 1) {
+        this.borderTimer = 0
+        this.survival.damage(2)
+      }
+    } else this.borderTimer = 0
     // a smoulder block burns feet (not while sneaking, not with Fire Ward)
     if (fire > 0 && !this.keys.sneak && this.body.onGround && this.terrain.getBlock(Math.floor(this.body.x), Math.floor(this.body.y - 0.05), Math.floor(this.body.z)) === B.smoulder_block) this.survival.damage(1)
     // cactus

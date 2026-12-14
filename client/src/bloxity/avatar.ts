@@ -22,6 +22,7 @@ import * as SkeletonUtilsModule from 'three/examples/jsm/utils/SkeletonUtils'
 const skeletonClone = (SkeletonUtilsModule as unknown as { clone(o: THREE.Object3D): THREE.Object3D }).clone
 import { avatarCdn } from './env'
 import { ACT_BOW, ACT_EAT, ACT_GUARD, ACT_MINE, ACT_SIT, ACT_SPRINT } from '../../../server/src/sim/constants.ts'
+import { rigSkin } from '../network/playerModel'
 
 const sdk = () => window.Legion?.SDK ?? null
 
@@ -391,6 +392,8 @@ const CS = 0.8
 /** hurt: green and blue down to this, and a red glow (seen in the dark too) */
 const HURT_GB = 0.42
 const HURT_GLOW = 0.3
+/** player.glb did not load (offline, a blocked CDN): tried again this long after (ms) */
+const RIG_RETRY_MS = 15000
 
 export class RemoteAvatar {
   root: THREE.Group
@@ -401,6 +404,11 @@ export class RemoteAvatar {
   private look: Look | null = null
   private handle: LegionDressHandle | null = null
   private manual = false
+  /** drawn without the platform SDK (not loaded yet, or blocked): the rig in their plain skin */
+  private plain = false
+  /** player.glb did not load: when to try again (set at the next update) */
+  private failed = false
+  private retryAt = 0
   private customCharacterId: string | null = null
   private bones = new Map<string, THREE.Bone>()
   private bind = new Map<string, THREE.Quaternion>()
@@ -494,15 +502,25 @@ export class RemoteAvatar {
 
   private async apply(look: Look, rev: number) {
     const s = sdk()
-    if (!s || this.disposed) return
+    if (this.disposed) return
     const characterId = look.equipped.characterId
-    const custom = isEquippedId(characterId) ? characterId : null
+    // (a custom character comes through the SDK)
+    const custom = s && isEquippedId(characterId) ? characterId : null
 
     // custom character: its own GLB instead of player.glb
     if (custom !== this.customCharacterId || !this.model) {
       await this.buildRig(custom, rev)
       if (rev !== this.revision || this.disposed || !this.model) return
     }
+
+    // no platform SDK (not loaded yet, or blocked): still the real body, in their own skin from the
+    // CDN (the built-in one until it loads); dressed properly once the SDK is here (update)
+    if (!s) {
+      this.plain = true
+      this.applyPlainSkin(look.equipped)
+      return
+    }
+    this.plain = false
 
     if (!custom) {
       const key = this.outfitKey(look)
@@ -572,7 +590,8 @@ export class RemoteAvatar {
         scene = skeletonClone(base.scene) as THREE.Group
         customId = null
       } catch (e) {
-        console.warn('[bloxity] player.glb failed to load', e)
+        console.warn('[bloxity] player.glb failed to load (trying again soon)', e)
+        this.failed = true
         return
       }
     }
@@ -635,8 +654,8 @@ export class RemoteAvatar {
 
     if (!custom) {
       if (fresh || ['skinId', 'pantsId', 'shirtId', 'faceId', 'makeupId'].some(f => eq[f] !== prev[f])) {
-        const tex = loadTexture(s.avatar.getSkinTextureUrlFor(eq))
-        tex.flipY = false
+        // the composed look, else their plain skin, else the built-in one (never an empty texture)
+        const tex = rigSkin(eq)
         for (const m of this.materials) {
           ;(m as THREE.MeshLambertMaterial).map = tex
           m.needsUpdate = true
@@ -653,6 +672,17 @@ export class RemoteAvatar {
       if (eq[slot.field] !== prev[slot.field] || !(slot.field in this.accessories)) {
         this.loadAccessory(slot, eq[slot.field], rev)
       }
+    }
+  }
+
+  /** without the SDK: their skin on every part (rigSkin: plain from the CDN, the built-in one until it loads) */
+  private applyPlainSkin(eq: LegionEquipped) {
+    const tex = rigSkin(eq)
+    for (const m of this.materials) {
+      const l = m as THREE.MeshLambertMaterial
+      if (l.map === tex) continue
+      l.map = tex
+      l.needsUpdate = true
     }
   }
 
@@ -941,7 +971,25 @@ export class RemoteAvatar {
 
   /** Called every frame by RemotePlayers. `moving` stops a running emote. */
   update(now: number, moving: boolean) {
-    if (!this.model) return
+    if (!this.model) {
+      // player.glb did not load: try again now and then (RemotePlayers draws the stand-in meanwhile)
+      if (this.failed && this.look) {
+        if (!this.retryAt) this.retryAt = now + RIG_RETRY_MS
+        else if (now >= this.retryAt) {
+          this.failed = false
+          this.retryAt = 0
+          void this.apply(this.look, ++this.revision)
+        }
+      }
+      return
+    }
+    // drawn in the plain skin while the SDK was missing: dressed properly from a fresh rig now it is here
+    if (this.plain && this.look && sdk()) {
+      this.plain = false
+      this.teardownRig()
+      void this.apply(this.look, ++this.revision)
+      return
+    }
     if (now - this.mergeAt > 500) {
       this.mergeAt = now
       this.remerge()
