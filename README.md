@@ -64,7 +64,39 @@ is only the pause menu now.
   middle, "ROUND n STARTS IN", the seconds in big digits that pop each second (red, bigger, and a rising
   tick in the last five) and how many players are in (`showCount` in `client/src/lava/index.ts`,
   `.lava-count` in `style.css`; the DOM changes once a second). On a phone held upright it sits under
-  the corner buttons and the sidebar (30% down), on a short screen it is one small row.
+  the corner buttons and the sidebar (40% down: under a lobby sidebar six names long), on a short
+  screen it is one small row.
+- **Bots** (the user, 2026-12-14: a round with fewer than 6 players gets bots to make up 6, so one player
+  plays with 5 bots; 6 players or more, no bots; and easy, not hard; `server/src/rooms/lavaBots.ts`,
+  `BOT_FILL`). A bot is a player in the room state (everyone sees it, hits it and is hit by it) moved on
+  the server 10 times a second; what it does goes through the same calls as a player's (the session's
+  reach, tools, drops and PvP gate; the match's edit gate, deaths and points). It takes no seat. **No
+  bots in the lobby** (the user, 2026-12-14): they come as a round starts, straight onto its island
+  (`fill`), the lobby sidebar saying "Bots join on the island to make 6"; a bot that is out leaves the
+  room 4 s later, and once no player is left there are none; a round ends when the last real player is
+  out (bots alone never play on). A bot faces the way it walks and looks (its `ry` as a browser sends
+  it: `atan2(dx, dz)`; it had walked backwards).
+  Like a player, a bot spends the loot time punching wood, mining stone and the ore rocks from the top
+  down (no tunnels it could get stuck in), picking up what lies about (what the fallen dropped too) and
+  making its tools one at a time (wooden pickaxe, stone pickaxe, iron or stone sword), keeps 20 blocks
+  to build up on, and from PvP it comes to fight, staying inside the safe zone and building up over the
+  lava (it stays on its tower rather than walking down to low ground). Easy on purpose: slower than a
+  player (2.9 / 3.9 blocks a second), a swing every 1.4 to 2.1 s, 30% of them missing, softer blows
+  (70%), at most 2 bots on the same one, and it runs off when low. A bot stuck on its way (no nearer in
+  3 s) gives up that block, item or foe for a while, digs out a roof over its head or builds up a
+  block. Measured headless (3 seeds, 22 minutes each, one unkillable player): bots mine, craft, fight
+  and kill each other and hit the player; about 0.1 ms a room step for five bots (worst 29 ms, the
+  island's fill).
+- **Only the lava puts you out** (the user, 2026-12-14; `died` in `server/src/rooms/lavaMatch.ts`). Taken
+  down by another player (or a bot) anywhere but the lava, a player stays in the round: the death screen
+  says **SLAIN!** "By (their name) · Back on the island in 3" (its button waits, "Respawning..."), and 3 s later
+  they are back on the island (`lava_down`, then `lava_go` 'arena'): inside the red zone, on open ground 3
+  or more blocks over the lava and as far from everyone as can be (late in a round, the highest place at
+  least 1.5 over it; none left: out), at full health with the starter kit (what they carried fell where
+  they went down), and nobody can hit them for 3 s. The killer still gets the kill's points. Out of the
+  round: the lava (feet at its surface or in a lava block as they died), the server's own burn (deep in
+  the lava, far outside the red zone or off the island), or a death with nobody to blame (the red zone's
+  edge, a fall, hunger).
 - **The map: an island in a sea of lava** (the user, 2026-12-14; `GEN_LAVA`, `lavaIsland`,
   `shapeIsland` in `server/src/sim/worldgen.ts`). Lava Survival worlds are generation "version" 200
   (like One Block's void: it travels with the seed, so the server and every browser make the same land;
@@ -75,12 +107,20 @@ is only the pause menu now.
   15 to loot, fight and run; it was 32 x 32 to 64 x 64 by the players, and the small ones were too
   small), at the first of 24 spots where its square is nearly all dry land and not steep. An island is the land as it was inside a rounded square whose coast
   wanders in by up to 4 blocks, sloping down to the lava over its last blocks (2 a block), with a
-  scorched basalt rim and its ponds near the shore filled with sand; only trees well inside it stay, and
+  scorched basalt rim and its ponds near the shore filled with sand; only trees well inside it stay
+  (every one an autumn tree: below), and
   it has no buildings, villages or dig sites (its riches are the round's own). Walking off the edge is
   falling into the lava (the browser burns the player; the server burns down anyone deep in it or off the
   island). While everyone waits, the server makes the next island (36 chunks, 2 a step). What may be
   built, the start spots, the red zone and the hot zone go with it; the lava climbs to just over its
   highest ground.
+- **Autumn** (the user, 2026-12-14: an Autumn biome, oaks with red leaves, maples orange, birches
+  yellow). Every tree on an island, the land's own and the ones planted each round, is an oak, a maple
+  or a birch (3 : 2 : 2 by where it stands, `autumnWood` in `worldgen.ts`; no cacti). The colours are
+  the browser's: on a Lava Survival world, over its lava sea only (the lobby stays green), oak leaves
+  are tinted red and birch leaves yellow (`AUTUMN_*` in `client/src/voxel/mesher.ts`, and the same for
+  their pieces when broken there, `particles/index.ts`); a maple's leaves are orange in their own
+  picture. Nothing else changes: the same blocks and drops, no extra draw calls.
 - **Lobby** (the user, 2026-12-14: beautiful, in a classic blocky look): a round grass island floating
   under the clouds (y 96), the same all match, built once when the room opens
   (`server/src/rooms/lavaLobby.ts`, about 17,000 block edits, all ordinary blocks; nothing above y 112,
@@ -104,7 +144,16 @@ is only the pause menu now.
   canvases, nothing loaded), the words and the value on the right; the next event and the zone on red
   bands (LOOT as a gold tag; flashing while outside the zone); POINTS between dashed gold lines, places
   on gold, silver and bronze blocks, your own row lit. Rows are made once and each part is set only
-  when it changes (5 times a second at most).
+  when it changes (5 times a second at most). In words anyone gets (the user, 2026-12-14: clear to
+  everyone): "Lava rises in", then "Lava below: 12 blocks" (how far under you, flashing with "Too close:
+  build up!" at 3 or less, "Lava height" when you are not on the island), "Round time", "Players alive",
+  "Fighting starts in", "Bounty in", "Double points", "Hot zone in", "Final flood in", "Red zone closes
+  in"; under each a small line saying what it means ("The leader gets marked: kill them for +3", "Stay
+  inside the white wall"...; `NEXT_SAY`, `ZONE_SAY`; it never widens the sidebar). Under POINTS how they
+  are won (Kill +1, Bounty +3, Hot zone +1, Win +5), the columns named (# PLAYER POINTS) and a YOU tag on
+  your row. On a phone held upright, the lobby's sidebar leaves out the small lines (the countdown is
+  under it). In a match the phone controls have no map button and no swap-hands button (the user,
+  2026-12-14).
 - **Riches** (the user, 2026-12-14: everything quick to find and easy to mine):
   the island's own stone is mostly under where the lava starts (and its gold and diamonds far deeper),
   so as each round starts the server puts the island's riches in (`server/src/rooms/lavaOres.ts`,
@@ -123,9 +172,9 @@ is only the pause menu now.
   PvP. The riches go in at once as the round starts (one go of under 200 ms, hidden by everyone's move
   to the island; nobody is there yet).
   - **Trees**: every tool needs sticks and planks, and some islands are short of wood (deserts,
-    glaciers). An island with fewer than 270 logs gets trees planted until it has them (its biome's
-    kind: palms on sand, spruces on snow, oaks, birches, maples, willows elsewhere; at most 72, on soil
-    over the lava at 1:00, apart, leaves only into air).
+    glaciers). An island with fewer than 270 logs gets trees planted until it has them (autumn trees:
+    oaks, maples and birches, as the island's own; at most 72, on soil over the lava at 1:00, apart,
+    leaves only into air).
   - **Loot chests**: 15 (one for each player of a full room) on open flat ground, 16 blocks apart, facing the middle.
     What they hold is rolled when the arena is made (`chests/lava_arena` in `content/data/loot.ts`):
     about 5 stacks each, food in 94% of them (bread, meat, apples), sticks or planks in 75%, a sword or
@@ -545,7 +594,7 @@ All original or everyday names, every texture painted in code.
   damage); arrows fly in an arc and drop where they land, to be picked up again. The server traces
   every shot. The off hand's arrows are used first.
 - **Off hand**: any item (a shield, a torch, arrows); it shows at the lower left. **X** (or the
-  ⇄ touch button, top right) swaps it with the held item. Right-click with a hand that has no use
+  ⇄ touch button, top right; not in Lava Survival) swaps it with the held item. Right-click with a hand that has no use
   there (a pickaxe, a sword, nothing) places the off-hand block: mine with a pickaxe and drop torches
   as you go.
 - **Light in the hand**: a torch, lantern, glowstone or other glowing block held in either hand
@@ -1331,8 +1380,12 @@ island out of what comes.
     a plain box: `player.glb`'s six boxes with its skin layout (read from its UVs), in the player's
     own skin. Their legs and arms swing as they walk (wider when they sprint), the head looks up and
     down, and sneaking squats them so the eye stays where the sneaking eye is. They use the mobs'
-    walk shader and its compiled program. All stand-ins together are one instanced draw call
-    (72 triangles each), and none when everyone near is dressed. Skins share an atlas of 40 cells
+    walk shader with the right arm's own move on top (its own program, `player-walk`: a little
+    forwards holding something, up and across for a blow, over and over mining, as the dressed rig),
+    and hold what they hold (the user, 2026-12-14: the bots' tools): the dressed rig's own mesh for it
+    in the right fist, near ones only (16 / 24 / 32 blocks on LOW / MEDIUM / HIGH), a draw call each.
+    All stand-ins together are one instanced draw call (72 triangles each), and none when everyone
+    near is dressed. Skins share an atlas of 40 cells
     (512 x 320, 640 KB). Cell 0 is a built-in skin (original), shown until a player's own skin has
     loaded and whenever it cannot load. Skins come from the platform's composed look, else the
     plain skin from the CDN, else the built-in one. The dressed rig uses the same order, so it is
@@ -1695,7 +1748,7 @@ Like the rest of the game's art, their textures and icons are original pixel art
   (smaller, clear of the Use and Attack buttons) with the chat / map / inventory / menu buttons in a
   row to its left. Menus and lists scroll with a
   finger on phones (the game view itself never scrolls).
-- **World map.** `M` (or the map button on phones): every chunk you explored this session,
+- **World map.** `M` (or the map button on phones; Lava Survival has none): every chunk you explored this session,
   drag to move, wheel or +/- to zoom, players and waypoints with names.
 - **Creative: everyone on the map.** In a creative world the server sends every player's name and
   place every 2 s (`map_players`; not the invisible, nothing when you are alone), so the world map

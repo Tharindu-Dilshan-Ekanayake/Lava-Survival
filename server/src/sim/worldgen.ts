@@ -250,6 +250,23 @@ const KIND_CACTUS = 3
 const KIND_EXTRA = 10
 const WOOD_INDEX = Object.fromEntries(WOODS.map((w, i) => [w.id, i]))
 
+/**
+ * Lava Survival's islands are an Autumn biome (the user, 2026-12-14): every tree on them an oak (red
+ * leaves), a maple (orange) or a birch (yellow): the leaves' colours are the browser's (client
+ * voxel/mesher.ts AUTUMN_*; a maple's own picture is orange). Which one by where it stands, oaks the most.
+ */
+const AUTUMN_WOODS = ['oak', 'oak', 'oak', 'maple', 'maple', 'birch', 'birch'] as const
+export const autumnWood = (x: number, z: number): string => AUTUMN_WOODS[hash32(Math.imul(x, 73856093) ^ Math.imul(z, 19349663) ^ 0xa0e7) % AUTUMN_WOODS.length]
+/** a tree of the land, as it grows on an island (no cacti there) */
+const autumnTree = (t: Tree): Tree | null => {
+  if (t.kind === KIND_CACTUS) return null
+  const id = autumnWood(t.x, t.z)
+  const wood = WOODS[WOOD_INDEX[id]]
+  const kind = id === 'oak' ? KIND_OAK : id === 'birch' ? KIND_BIRCH : KIND_EXTRA + WOOD_INDEX[id]
+  const [lo, hi] = wood.height ?? [5, 6]
+  return { x: t.x, z: t.z, ground: t.ground, kind, height: lo + (hash32(t.x ^ Math.imul(t.z, 0x2c1b3c6d)) % (hi - lo + 1)) }
+}
+
 /** tree attempts per chunk by the biome at the chunk centre */
 const TREE_ATTEMPTS = [0, 0, 1, 8, 2, 3, 2, 0]
 
@@ -616,24 +633,29 @@ export const generateChunk = (seed: number, cx: number, cz: number, out: Uint16A
   if (v2) refineSurface(out, seed, c, ox, oz)
 
   // 5. trees and cacti from this chunk and its 8 neighbours (Lava Survival: only those well inside the
-  //    island, on ground its shore keeps: lavaTreeKept)
+  //    island, on ground its shore keeps: lavaTreeKept; and each an autumn tree: autumnTree)
   if (trees) {
+    const growTree = (t: Tree) => {
+      if (!isle) return placeTree(out, cx, cz, t, c.si)
+      const a = lavaTreeKept(seed, isle, t) ? autumnTree(t) : null
+      if (a) placeTree(out, cx, cz, a, c.si)
+    }
     for (let dz = -1; dz <= 1; dz++)
       for (let dx = -1; dx <= 1; dx++) {
         const list = chunkTrees(seed, cx + dx, cz + dz)
-        for (const t of v2 ? keptTrees(seed, cx + dx, cz + dz, 0, list, v3) : list) if (!isle || lavaTreeKept(seed, isle, t)) placeTree(out, cx, cz, t, c.si)
+        for (const t of v2 ? keptTrees(seed, cx + dx, cz + dz, 0, list, v3) : list) growTree(t)
       }
     // the new wood types, after all older trees
     for (let dz = -1; dz <= 1; dz++)
       for (let dx = -1; dx <= 1; dx++) {
         const list = chunkExtraTrees(seed, cx + dx, cz + dz)
-        for (const t of v2 ? keptTrees(seed, cx + dx, cz + dz, 1, list, v3) : list) if (!isle || lavaTreeKept(seed, isle, t)) placeTree(out, cx, cz, t, c.si)
+        for (const t of v2 ? keptTrees(seed, cx + dx, cz + dz, 1, list, v3) : list) growTree(t)
       }
     // (version 2) the finer biomes' own trees: maples, redwoods, willows, jacarandas
     if (v2)
       for (let dz = -1; dz <= 1; dz++)
         for (let dx = -1; dx <= 1; dx++)
-          for (const t of keptTrees(seed, cx + dx, cz + dz, 2, chunkBiomeTrees(seed, cx + dx, cz + dz), v3)) if (!isle || lavaTreeKept(seed, isle, t)) placeTree(out, cx, cz, t, c.si)
+          for (const t of keptTrees(seed, cx + dx, cz + dz, 2, chunkBiomeTrees(seed, cx + dx, cz + dz), v3)) growTree(t)
   }
 
   // 6. short grass on open grass (breaking it can give wheat seeds); its own random

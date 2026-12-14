@@ -1,14 +1,14 @@
 import * as THREE from 'three'
-import { RemoteAvatar, type AvatarPose } from '../bloxity/avatar'
+import { FIST_DOWN, RIG_SCALE, RemoteAvatar, SWING_SECS, heldModelFor, placeHeld, type AvatarPose } from '../bloxity/avatar'
 import { boxity } from '../bloxity'
 import { quality } from '../bloxity/quality'
-import { ACT_HURT, ACT_SIT, ACT_SNEAK, ACT_SPRINT, EYE_HEIGHT as SHARED_EYE, PLAYER_HEIGHT, SNEAK_EYE_HEIGHT } from '../../../server/src/sim/constants.ts'
+import { ACT_HURT, ACT_MINE, ACT_SIT, ACT_SNEAK, ACT_SPRINT, EYE_HEIGHT as SHARED_EYE, PLAYER_HEIGHT, SNEAK_EYE_HEIGHT } from '../../../server/src/sim/constants.ts'
 import { STEP_EVERY, STEP_FIRST } from '../audio/underfoot'
 import NameTags from './nameTags'
 import { addHeldLight, heldGlow } from '../voxel/heldLight'
 import { Track, type Pose } from './interp'
 import { frameNow, isMobile, uploadFirst } from '../utils'
-import { buildPlayerGeometry, playerMaterial, SkinAtlas, skinUrls } from './playerModel'
+import { buildPlayerGeometry, playerMaterial, RIGHT_HINGE, SkinAtlas, skinUrls } from './playerModel'
 
 // Rendering for other players.
 //  - The nearest N players (N from the quality preset and the governor below) get a fully dressed
@@ -56,6 +56,16 @@ const TWO_PI = Math.PI * 2
 const STRUCK_MS = 400
 /** within this long of the last flash they cannot be hurt again (their hurt cooldown: no new flash) */
 const HURT_COOLDOWN_MS = 500
+/**
+ * A stand-in's held item (a tool, a sword, a block: the dressed rig's own meshes) is drawn this near only
+ * (blocks, by preset: a slow phone draws fewer), a draw call each: small on screen further off. Its right arm moves as the dressed rig's (a
+ * little forwards holding something; up and across for a blow, again and again mining)
+ */
+const HELD_FAR = { LOW: 16, MEDIUM: 24, HIGH: 32 } as const
+const ARM_HOLD = -0.3
+const ARM_SWING = -1.5
+/** the right arm's walk swing (playerModel.ts PARTS: the arm's swing at a full stride) */
+const ARM_WALK = -0.6
 
 // scratch objects reused every frame (no allocation in the render loop)
 const dummy = new THREE.Object3D()
@@ -65,6 +75,11 @@ const pickBox = new THREE.Box3()
 const pickHit = new THREE.Vector3()
 /** where a player is drawn this frame (reused) */
 const drawn: Pose = { x: 0, y: 0, z: 0, ry: 0 }
+// scratch for a stand-in's held item: the arm's turn, the fist below the shoulder, the item's place in it
+const armTurn = new THREE.Matrix4()
+const fistDown = new THREE.Matrix4().makeTranslation(0, -FIST_DOWN * RIG_SCALE, 0)
+const rigScale = new THREE.Matrix4().makeScale(RIG_SCALE, RIG_SCALE, RIG_SCALE)
+const placer = new THREE.Object3D()
 
 export type PlayerSnapshot = {
   x: number
@@ -124,6 +139,13 @@ type Tracked = {
   skinSdk: boolean
   /** the stand-in's stride (radians) */
   phase: number
+  /** the stand-in's held item (made the first time they hold one, then reused), its id, its place in the fist */
+  held: THREE.Mesh | null
+  heldId: string
+  heldAt: THREE.Matrix4 | null
+  /** the stand-in's arm swing: how far through (1 done), the server's swing count it last saw */
+  swingT: number
+  lastSwing: number
 }
 
 const parseJson = (s: string | undefined): Record<string, never> => {
@@ -145,6 +167,10 @@ export default class RemotePlayers {
     this.walk = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PLAYERS * 4), 4)
     this.walk.setUsage(THREE.DynamicDrawUsage)
     geometry.setAttribute('aWalk', this.walk)
+    // per stand-in: the right arm's own move (radians: holding something, a blow, mining)
+    this.arm = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PLAYERS), 1)
+    this.arm.setUsage(THREE.DynamicDrawUsage)
+    geometry.setAttribute('aAct', this.arm)
     this.bodies = new THREE.InstancedMesh(geometry, playerMaterial(this.skins.texture), MAX_PLAYERS)
     this.bodies.count = 0
     // (hidden while empty: three still sets up an instanced mesh's buffers for a draw of none)
@@ -176,6 +202,7 @@ export default class RemotePlayers {
   /** everyone not dressed: the six-box stand-ins (one draw call) */
   bodies: THREE.InstancedMesh
   private walk: THREE.InstancedBufferAttribute
+  private arm: THREE.InstancedBufferAttribute
   private skins: SkinAtlas
   /** stand-ins placed this frame */
   private boxes = 0
@@ -191,6 +218,8 @@ export default class RemotePlayers {
   lastLod = 0
   // sorted scratch list for LOD selection (reused)
   private byDistance: Tracked[] = []
+  /** stand-ins' held items are drawn this near (squared blocks: the preset's HELD_FAR) */
+  private heldFar2 = 16 * 16
   /** dressed avatars allowed now (the governor moves it; -1: not started) */
   private dressCap = -1
   /** the busiest frame drawn since the last choice: draw calls, triangles */
@@ -247,6 +276,7 @@ export default class RemotePlayers {
     uploadFirst(this.bodies.instanceMatrix, n)
     if (this.bodies.instanceColor) uploadFirst(this.bodies.instanceColor, n)
     uploadFirst(this.walk, n)
+    uploadFirst(this.arm, n)
   }
 
   /**
@@ -282,7 +312,8 @@ export default class RemotePlayers {
         cell: -1, name: '', glow: 0,
         pose: { speed: 0, pitch: 0, act: 0, swing: 0, crouch: 0, held: '', off: '' },
         struckAt: -1e9, hurtBit: false, hurtShown: false, hurtFrom: -1e9, stepDist: STEP_EVERY - STEP_FIRST,
-        skin: 0, skinLook: '\u0000', skinSdk: false, phase: 0
+        skin: 0, skinLook: '\u0000', skinSdk: false, phase: 0,
+        held: null, heldId: '', heldAt: null, swingT: 1, lastSwing: -1
       }
       this.tracked.set(id, s)
     }
@@ -392,24 +423,77 @@ export default class RemotePlayers {
       s.skin = next
     }
     // not dressed (yet): the stand-in, feet on the ground under their eye (a dressed one is drawn instead)
-    if (!(s.avatar && s.avatar.model) && s.root.visible) {
+    const standIn = !(s.avatar && s.avatar.model)
+    const act = p.act ?? 0
+    if (standIn) {
+      // the arm's swing, as the dressed rig's: once for each new swing the server counts, over and over mining
+      const swing = p.swing ?? 0
+      if (swing !== s.lastSwing) {
+        if (s.lastSwing >= 0) s.swingT = 0
+        s.lastSwing = swing
+      }
+      if (act & ACT_MINE && s.swingT >= 1) s.swingT = 0
+      if (s.swingT < 1) s.swingT = Math.min(1, s.swingT + this.delta / SWING_SECS)
+    }
+    if (standIn && s.root.visible) {
       const k = this.boxes++
+      const squash = 1 - pose.crouch * CROUCH_SQUASH
       dummy.position.copy(s.root.position)
       dummy.rotation.set(0, s.ry, 0)
-      dummy.scale.set(1, 1 - pose.crouch * CROUCH_SQUASH, 1)
+      dummy.scale.set(1, squash, 1)
       dummy.updateMatrix()
       this.bodies.setMatrixAt(k, dummy.matrix)
       this.bodies.setColorAt(k, s.hurtShown ? HURT_TINT : WHITE)
-      const act = p.act ?? 0
       const w = this.walk.array as Float32Array
+      const walk = act & ACT_SIT ? 0 : Math.min(1, pose.speed / FULL_SWING_SPEED) * (act & ACT_SPRINT ? 1.25 : 1)
       w[k * 4] = s.phase
-      w[k * 4 + 1] = act & ACT_SIT ? 0 : Math.min(1, pose.speed / FULL_SWING_SPEED) * (act & ACT_SPRINT ? 1.25 : 1)
+      w[k * 4 + 1] = walk
       w[k * 4 + 2] = this.skins.cell(s.skin)
       // the head bows down for a look down (pitch is up +)
       w[k * 4 + 3] = -Math.max(-1.2, Math.min(1.2, pose.pitch))
-    }
+      // the right arm: a little forwards holding something, up and across in a swing (the walk's own
+      // swing is the shader's), and what it holds in its fist
+      const held = p.held ?? ''
+      const sw = s.swingT < 1 ? Math.sin(Math.sqrt(s.swingT) * Math.PI) : 0
+      const move = (held ? ARM_HOLD : 0) + sw * ARM_SWING
+      ;(this.arm.array as Float32Array)[k] = move
+      this.holdStandIn(s, held, Math.sin(s.phase) * ARM_WALK * walk + move, squash)
+    } else if (s.held) s.held.visible = false
 
     this.index++
+  }
+
+  /**
+   * A stand-in's held item: the dressed rig's own mesh for it (shared geometry and material), in the fist
+   * of the right arm as the shader turns it (arm: radians about the shoulder; squash: a sneak's). Near
+   * ones only (HELD_FAR); the mesh is made the first time they hold anything, then reused.
+   */
+  private holdStandIn(s: Tracked, id: string, arm: number, squash: number) {
+    const model = id && s.dist < this.heldFar2 ? heldModelFor(id) : null
+    if (!model) {
+      if (s.held) s.held.visible = false
+      return
+    }
+    let mesh = s.held
+    let at = s.heldAt
+    if (!mesh || !at) {
+      mesh = s.held = new THREE.Mesh(model.mesh.geometry, model.mesh.material)
+      at = s.heldAt = new THREE.Matrix4()
+      mesh.matrixAutoUpdate = false
+      s.heldId = ''
+      s.root.add(mesh)
+    }
+    if (id !== s.heldId) {
+      s.heldId = id
+      mesh.geometry = model.mesh.geometry
+      mesh.material = model.mesh.material
+      placeHeld(placer, model, id, true)
+      placer.updateMatrix()
+      at.multiplyMatrices(rigScale, placer.matrix)
+    }
+    mesh.visible = true
+    armTurn.makeRotationX(arm)
+    mesh.matrix.makeTranslation(RIGHT_HINGE[0], RIGHT_HINGE[1] * squash, RIGHT_HINGE[2]).multiply(armTurn).multiply(fistDown).multiply(at)
   }
 
   /** the name over a player's head (the GPU places, sizes and fades it) */
@@ -436,6 +520,7 @@ export default class RemotePlayers {
     const preset = quality.get()
     const base = quality.dressedNow(this.now)
     const hard = HARD_MAX[preset.name]
+    this.heldFar2 = HELD_FAR[preset.name] * HELD_FAR[preset.name]
     if (this.dressCap < 0) this.dressCap = base
     let wearing = 0
     for (const s of this.tracked.values()) if (s.avatar) wearing++
