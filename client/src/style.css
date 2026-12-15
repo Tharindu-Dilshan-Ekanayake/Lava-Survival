@@ -203,10 +203,6 @@ body.title-photo .menu.start::after {
   .menu.start::before, .tagline { animation: none; }
 }
 
-.start #exit {
-  display: none;
-}
-
 /* the title's two steps: first the game modes (.pick-mode), then the chosen mode's play buttons */
 .menu.start.pick-mode #quick-join,
 .menu.start.pick-mode #multiplayer,
@@ -2543,6 +2539,91 @@ body.creative .tc-fly {
 }
 
 /* the Trade button (ui/trade/prompt.ts): a trader near. A mouse: under the crosshair, with its key */
+/* "Right-click to open the chest" (ui/openPrompt.ts): under the crosshair and its attack meter while
+   something a right-click opens is targeted; on phones it names the Use button (which pulses) or a tap */
+.open-prompt {
+  position: fixed;
+  left: 50%;
+  top: calc(50% + 40px);
+  z-index: 3;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px 4px 9px;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 999px;
+  background: rgba(16, 20, 28, 0.62);
+  color: #fff;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.open-prompt.hidden {
+  display: none;
+}
+/* (on a phone slimmer: clear of the hearts under it on a 320 px tall screen held sideways) */
+.open-prompt.op-touch {
+  top: calc(50% + 34px);
+  padding: 2px 10px 2px 8px;
+  font-size: 15px;
+}
+.op-touch .op-use {
+  width: 22px;
+  height: 22px;
+}
+.op-how {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.open-prompt svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.open-prompt .op-lit {
+  fill: #ffd84a;
+  stroke: none;
+}
+.op-key {
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-bottom-width: 3px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  font: inherit;
+  font-size: 0.82rem;
+}
+.op-use {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+}
+.op-use svg {
+  width: 16px;
+  height: 16px;
+}
+/* the Use button while the hint names it: a gentle pulse (transform only) */
+.tc-use.tc-hint {
+  animation: tc-hint 1s ease-in-out infinite;
+}
+@keyframes tc-hint {
+  50% {
+    transform: scale(1.14);
+  }
+}
+
 .trade-prompt {
   position: fixed;
   left: 50%;
@@ -4718,16 +4799,24 @@ body.mobile.portrait.lava-mode .chat {
 /* (typing: the last lines as before) */
 body.mobile.lava-mode .chat.open .chat-log { max-height: 30vh; }
 @media (max-height: 520px) { .lava-side { font-size: 12px; min-width: 140px; } .ls-ico { width: 12px; height: 12px; } .lava-banner { top: 14%; } }
-/* the round's big words (ROUND 1, FIGHT!) on a phone, never over the card or the chat: sideways in the
-   middle under the chat's lines, as wide as the card leaves room for; upright in the middle of the screen,
-   under them both. The small line wraps. */
-body.mobile:not(.portrait) .lava-banner {
-  top: calc(120px + var(--safe-t));
-  width: max-content;
-  max-width: calc(100vw - 2 * (var(--card-w) + 24px + var(--safe-r)));
+/* the round's big words (ROUND 1, BOUNTY ON YOU!) on a phone: small and high, never near the crosshair (the
+   user, 2026-12-15: big in the middle of a phone's screen they got in the way of the play). They take the
+   place of the chat's lines, whose few lines make way while they are up: sideways in the top left under the
+   logos, as wide as the card leaves room for; upright under the card. The small line wraps. */
+body.mobile .lava-banner {
+  top: calc(56px + var(--safe-t));
+  left: calc(8px + var(--safe-l));
+  right: calc(var(--card-w) + 16px + var(--safe-r));
+  transform: scale(0.92);
+  transform-origin: 50% 0;
   white-space: normal;
 }
-body.mobile.portrait .lava-banner { top: 45%; width: calc(100vw - 32px); white-space: normal; }
+body.mobile .lava-banner.show { transform: none; }
+body.mobile.portrait .lava-banner { top: calc(var(--side-b, 200px) + 6px); right: calc(8px + var(--safe-r)); }
+body.mobile .lb-title { font-size: 22px; }
+body.mobile.portrait .lb-title { font-size: 20px; }
+body.mobile .lb-sub { margin-top: 3px; font-size: 12px; text-shadow: 1px 1px 0 #3f3f15, 0 0 6px rgba(0, 0, 0, 0.5); }
+body.mobile:has(> .lava-ui > .lava-banner.show) > .chat:not(.open) { visibility: hidden; }
 
 /* Quick Craft (ui/inventory, sim/quickcraft.ts): on top of the inventory screen, only in a match. Four
    stone buttons (crafting table, pickaxe, axe, sword): the item, its name, its recipe as small pictures */

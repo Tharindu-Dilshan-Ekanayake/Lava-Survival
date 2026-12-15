@@ -87,7 +87,8 @@ export const buildPlayerGeometry = () => {
   const end = [0, 0, 0]
   let v = 0
   for (const part of PARTS) {
-    const isRight = part === PARTS[ARM_R] ? 1 : 0
+    // the arms' own moves: the right arm 1, the left -1 (aAct.x, aAct.y)
+    const isRight = part === PARTS[ARM_R] ? 1 : part === PARTS[ARM_L] ? -1 : 0
     for (let f = 0; f < 6; f++) {
       const [na, sign, t1, t2] = FACE_AXES[f]
       const [ua, u0, u1, va, v0, v1] = part.faces[f]
@@ -125,11 +126,54 @@ export const buildPlayerGeometry = () => {
 
 /** the right arm's hinge, the fist below it and where a held item sits (game units, the stand-in's axes: network/remotePlayers.ts) */
 export const RIGHT_HINGE = PARTS[ARM_R].hinge!.map(n => n * RIG) as [number, number, number]
+/** the left arm's hinge (what the off hand holds: a shield) */
+export const LEFT_HINGE = PARTS[ARM_L].hinge!.map(n => n * RIG) as [number, number, number]
 
 /**
- * The stand-ins' material: the mobs' walk (mobs/models.ts addWalk) on the skin atlas, and the right
- * arm's own move on top (aAct per instance, radians, forwards < 0: holding something, a blow, mining),
- * as the dressed rig's. Its own program (player-walk): the mobs' have no arm move.
+ * The body's six boxes (game units, feet at 0, facing +z): min x, y, z, max x, y, z for each part in
+ * PARTS' order (head, torso, arms, legs). A body that falls apart (particles shatter) starts in them.
+ */
+export const PART_BOXES = new Float32Array(PARTS.flatMap(p => p.box.map(n => n * RIG)))
+/** colours sampled from each part of a skin (particles shatter: the pieces are the body's own colours) */
+export const PALETTE_PER_PART = 6
+/** a skin's palette: 6 parts x 6 colours, r g b from 0 to 1 */
+const PALETTE = PARTS.length * PALETTE_PER_PART * 3
+/** where each sample is taken: the face (front twice, the sides, the back, the top) and where across it */
+const SAMPLE_FACE = [4, 4, 0, 1, 5, 2]
+const SAMPLE_U = [0.3, 0.7, 0.5, 0.5, 0.4, 0.6]
+const SAMPLE_V = [0.3, 0.7, 0.4, 0.6, 0.5, 0.5]
+
+/**
+ * A 64 x 64 skin's (RGBA pixels) palette into out at `at`: a see-through pixel (an overlay layer left
+ * empty) keeps what `fallback` has there (the built-in skin's colour), so a palette is never black
+ */
+const samplePalette = (d: Uint8ClampedArray, out: Float32Array, at: number, fallback: Float32Array | null) => {
+  let k = at
+  for (const part of PARTS) {
+    for (let j = 0; j < PALETTE_PER_PART; j++, k += 3) {
+      const [, u0, u1, , v0, v1] = part.faces[SAMPLE_FACE[j]]
+      const px = Math.min(SKIN - 1, Math.floor(Math.min(u0, u1) + Math.abs(u1 - u0) * SAMPLE_U[j]))
+      const py = Math.min(SKIN - 1, Math.floor(Math.min(v0, v1) + Math.abs(v1 - v0) * SAMPLE_V[j]))
+      const i = (py * SKIN + px) * 4
+      if (d[i + 3] >= 128) {
+        out[k] = d[i] / 255
+        out[k + 1] = d[i + 1] / 255
+        out[k + 2] = d[i + 2] / 255
+      } else if (fallback) {
+        const f = k - at
+        out[k] = fallback[f]
+        out[k + 1] = fallback[f + 1]
+        out[k + 2] = fallback[f + 2]
+      }
+    }
+  }
+}
+
+/**
+ * The stand-ins' material: the mobs' walk (mobs/models.ts addWalk) on the skin atlas, and each arm's
+ * own move on top (aAct per instance, radians, forwards < 0: x the right arm's, holding something, a blow,
+ * mining, a bow drawn; y the left's, a shield held or held up), as the dressed rig's. Its own program
+ * (player-walk): the mobs' have no arm move.
  */
 export const playerMaterial = (atlas: THREE.Texture) => {
   const m = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide })
@@ -138,18 +182,19 @@ export const playerMaterial = (atlas: THREE.Texture) => {
   m.onBeforeCompile = (shader, renderer) => {
     walk.call(m, shader, renderer)
     shader.vertexShader = shader.vertexShader
-      .replace('attribute vec4 aWalk;', 'attribute vec4 aWalk;\nattribute float aRight;\nattribute float aAct;')
+      .replace('attribute vec4 aWalk;', 'attribute vec4 aWalk;\nattribute float aRight;\nattribute vec2 aAct;')
       .replace(
         'if (aHead.w > 0.5',
-        `if (aRight > 0.5 && aAct != 0.0) {
-  float rc = cos(aAct);
-  float rs = sin(aAct);
+        `float armMove = aRight > 0.5 ? aAct.x : aRight < -0.5 ? aAct.y : 0.0;
+if (armMove != 0.0) {
+  float rc = cos(armMove);
+  float rs = sin(armMove);
   vec3 r = transformed - aHinge.xyz;
   transformed = aHinge.xyz + vec3(r.x, r.y * rc - r.z * rs, r.y * rs + r.z * rc);
 }
 if (aHead.w > 0.5`
       )
-    if (!shader.vertexShader.includes('aRight > 0.5')) console.warn('[players] stand-in arm move not added (mobs/models.ts addWalk changed?)')
+    if (!shader.vertexShader.includes('armMove')) console.warn('[players] stand-in arm move not added (mobs/models.ts addWalk changed?)')
   }
   m.customProgramCacheKey = () => 'player-walk'
   return m
@@ -349,6 +394,8 @@ export class SkinAtlas {
   private byKey = new Map<string, number>()
   private drawn = false
   private sentAt = -1e9
+  /** each cell's palette (PALETTE numbers a cell; the built-in skin's in cell 0): what its body falls apart in */
+  readonly palettes = new Float32Array(CELLS * PALETTE)
 
   constructor() {
     const canvas = document.createElement('canvas')
@@ -359,6 +406,8 @@ export class SkinAtlas {
       this.ctx.imageSmoothingEnabled = false
       this.ctx.drawImage(builtinSkin(), 0, 0)
     }
+    const own = builtinSkin().getContext('2d')
+    if (own) samplePalette(own.getImageData(0, 0, SKIN, SKIN).data, this.palettes, 0, null)
     for (let i = 0; i < CELLS; i++) this.cells.push({ key: '', refs: 0, state: i === 0 ? READY : FAILED, freedAt: 0 })
     this.texture = skinTexture(canvas)
   }
@@ -393,6 +442,13 @@ export class SkinAtlas {
         const y = Math.floor(at / COLS) * SKIN
         this.ctx.clearRect(x, y, SKIN, SKIN)
         this.ctx.drawImage(img, x, y, SKIN, SKIN)
+        // its colours, once (16 KB read back; a skin the canvas may not read keeps the built-in colours)
+        const builtinPalette = this.palettes.subarray(0, PALETTE)
+        try {
+          samplePalette(this.ctx.getImageData(x, y, SKIN, SKIN).data, this.palettes, at * PALETTE, builtinPalette)
+        } catch {
+          this.palettes.copyWithin(at * PALETTE, 0, PALETTE)
+        }
         c.state = DRAWN
         this.drawn = true
       })
@@ -428,6 +484,12 @@ export class SkinAtlas {
    */
   cell(i: number) {
     return this.cells[i]?.state === READY ? 2 * Math.floor(i / COLS) + (i % COLS) / COLS : 0
+  }
+
+  /** where cell i's palette starts in `palettes` (the built-in skin's until theirs has loaded) */
+  paletteAt(i: number) {
+    const st = this.cells[i]?.state
+    return i > 0 && (st === READY || st === DRAWN) ? i * PALETTE : 0
   }
 
   /** every frame: skins loaded since go to the GPU together (at most 4 times a second) */

@@ -27,6 +27,7 @@ import {
   floodOn,
   DOUBLE_END,
   FLOOD_AT,
+  hotLine,
   hotOn,
   inBuildZone,
   insideZone,
@@ -1194,6 +1195,14 @@ export default class LavaMode {
           this.sideRow(4, 'zone', '', say ? say[0] : z.label, z.left < 0 ? '' : clockText(z.left + 0.99), 'ls-next ls-zone', say ? say[1] : '')
         }
         shown = 5
+      } else {
+        // the hot zone (7:30-8:30, in the double points) in the zone's row, before the zone is up
+        const hz = hotLine(t)
+        if (hz) {
+          const say = NEXT_SAY[hz.label]
+          this.sideRow(4, 'lava', say[0], say[1], clockText(hz.left + 0.99), 'ls-next', say[2])
+          shown = 5
+        }
       }
     }
     for (let i = shown; i < SIDE_ROWS; i++) {
@@ -1468,6 +1477,6 @@ const ZONE_SAY: Record<string, [string, string]> = {
   'Final zone': ['Final safe zone', 'Outside the zone hurts']
 }
 /** under POINTS: how points are won (the user asked what they are) */
-const POINTS_LEGEND = `Kill +${POINTS_KILL} (x2 in double points) · Bounty +${POINTS_BOUNTY} · Win +${POINTS_WIN}`
+const POINTS_LEGEND = `Kill +${POINTS_KILL} (x2 in double points) · Bounty +${POINTS_BOUNTY} · Hot zone +${POINTS_HOT} · Win +${POINTS_WIN}`
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)

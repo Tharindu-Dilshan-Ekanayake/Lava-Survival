@@ -18,6 +18,7 @@ import { startOnlineCount } from './network/online'
 import FirstPersonHand, { type HandState } from './hand'
 import ThirdPerson, { type SelfState } from './player/thirdPerson'
 import BlockParticles from './particles'
+import { PART_BOXES } from './network/playerModel'
 import Drips from './world/drips'
 import Beams from './beams'
 import LavaMode from './lava'
@@ -236,7 +237,6 @@ feats.onUnlock = f => {
   renderGoal()
 }
 featsUI.onToggle = open => boxity.screen(open ? 'panel' : 'menu')
-document.querySelector('#feats')?.addEventListener('click', () => featsUI.open())
 control.inventory.onChange(() => feats.items(control.inventory.seen))
 world.onFeat = (kind, what) => feats.note(kind, what)
 // One Block: a phase finished, an epic chest, the Wyrm fallen over the island
@@ -702,6 +702,11 @@ network.remotePlayers.onStep = (x, y, z) => {
   const kind = stepKindOf(supportBlock(terrain, x, y, z, 0.3))
   if (kind >= 0) audio.playStepAt(kind, x, y, z)
 }
+// another player or a bot killed: their body falls apart at once, in their own colours (no body left standing)
+network.remotePlayers.onShatter = (x, y, z, ry, colors, at) => {
+  particles.shatter(x, y, z, ry, colors, at, PART_BOXES)
+  audio.playEffectAt('pop', x, y + 0.9, z, 16)
+}
 // other players are solid to this one: we bump into them (no walking through), no block is put inside them
 control.others = network.remotePlayers.solids
 
@@ -815,6 +820,8 @@ let lastTick = 0
   weather.update(delta, now, shownTime, terrain.world, ui.playing && terrain.active && !titleWorld?.active && !cinder && !drift, eye === 'air')
   sky.update(titleWorld?.active ? titleWorld.view.time : shownTime, terrain.radius, eye, skyMood, weather.sky)
   world.renderer.entityLight = Math.max(0.2, sky.ambient.intensity + sky.sunLight.intensity)
+  // the other players' cards are lit like a face turned towards the sun (network/avatarCards.ts)
+  network.remotePlayers.light = sky.ambient.intensity + sky.sunLight.intensity * 0.6
   setWaterView(control.eyeInWater)
   ui.setBurning(world.effects.burning)
   ui.update()
@@ -878,6 +885,8 @@ let lastTick = 0
   handState.offId = control.inventory.offhand?.id ?? null
   hand.update(delta, handState)
 
+  // the next of the other players' looks photographed for their cards (a few small renders, not counted)
+  if (ui.playing) network.remotePlayers.shootCards(renderer)
   renderer.info.reset()
   // not in a world yet (the loading screen up, no live title world): nothing to draw
   const idleTitle = !ui.playing && !terrain.active && !titleWorld?.active

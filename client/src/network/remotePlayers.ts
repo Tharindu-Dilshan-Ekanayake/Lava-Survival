@@ -2,19 +2,23 @@ import * as THREE from 'three'
 import { FIST_DOWN, RIG_SCALE, RemoteAvatar, SWING_SECS, heldModelFor, placeHeld, type AvatarPose } from '../bloxity/avatar'
 import { boxity } from '../bloxity'
 import { quality } from '../bloxity/quality'
-import { ACT_HURT, ACT_MINE, ACT_SIT, ACT_SNEAK, ACT_SPRINT, EYE_HEIGHT as SHARED_EYE, PLAYER_HEIGHT, SNEAK_EYE_HEIGHT } from '../../../server/src/sim/constants.ts'
+import { ACT_BOW, ACT_GUARD, ACT_HURT, ACT_MINE, ACT_SIT, ACT_SNEAK, ACT_SPRINT, EYE_HEIGHT as SHARED_EYE, PLAYER_HEIGHT, SNEAK_EYE_HEIGHT } from '../../../server/src/sim/constants.ts'
 import { STEP_EVERY, STEP_FIRST } from '../audio/underfoot'
 import NameTags from './nameTags'
 import { addHeldLight, heldGlow } from '../voxel/heldLight'
 import { Track, type Pose } from './interp'
 import { frameNow, isMobile, uploadFirst } from '../utils'
-import { buildPlayerGeometry, playerMaterial, RIGHT_HINGE, SkinAtlas, skinUrls } from './playerModel'
+import { buildPlayerGeometry, LEFT_HINGE, playerMaterial, RIGHT_HINGE, SkinAtlas, skinUrls } from './playerModel'
+import AvatarCards from './avatarCards'
 
 // Rendering for other players.
 //  - The nearest N players (N from the quality preset and the governor below) get a fully dressed
 //    Boxity avatar.
-//  - Everyone else is the dressed avatar's own six-box body in their own skin, walking and looking
-//    about in the vertex shader (playerModel.ts): ONE instanced draw call for all of them.
+//  - Every other real player is a card: a picture of their own dressed avatar from the side we see
+//    them, stepping as they walk (avatarCards.ts: one draw call for up to 6 looks).
+//  - Bots, and a player whose look is still being photographed, are the dressed avatar's own six-box
+//    body in their own skin, walking and looking about in the vertex shader (playerModel.ts): ONE
+//    instanced draw call for all of them.
 // Each player also owns a lightweight Group (no draw call) at their feet that
 // carries the rig and chat bubbles.
 const MAX_PLAYERS = 25
@@ -42,6 +46,13 @@ const CALL_BUDGET = isMobile ? 80 : 150
 const TRI_BUDGET = { LOW: 100_000, MEDIUM: 300_000, HIGH: 300_000 } as const
 /** the tag floats this far above the eye (over the head) */
 const NAME_UP = 0.48
+/** a body falls apart (particles shatter) only this near (blocks): further off it is a few pixels */
+const SHATTER_NEAR = 64
+/**
+ * back from the dead, a player stays hidden this long (ms): their word that they live can come a moment
+ * before their new place (drawn ~150 ms in the past), and they were seen where they fell for a frame or two
+ */
+const REVIVE_HIDE_MS = 450
 
 /** a match's bot (server/src/rooms/lavaBots.ts: guest_bot<n>): no look of its own */
 const isBot = (playerId: string) => playerId.startsWith('guest_bot')
@@ -70,6 +81,18 @@ const HURT_COOLDOWN_MS = 500
 const HELD_FAR = { LOW: 16, MEDIUM: 24, HIGH: 32 } as const
 const ARM_HOLD = -0.3
 const ARM_SWING = -1.5
+/** drawing a bow (ACT_BOW): the right arm straight out in front, the bow in its fist */
+const ARM_BOW = -1.45
+/** the off hand: a little forwards holding something, up in front with a shield held up (ACT_GUARD) */
+const ARM_OFF = -0.2
+const ARM_GUARD = -1.0
+/** the left arm's walk swing (playerModel.ts PARTS: the other way to the right's) */
+const ARM_WALK_L = 0.6
+/** the right arm's own move: a bow drawn, a shield held up in it (none in the off hand), or holding something and a blow */
+const rightArm = (act: number, held: string, off: string, sw: number) =>
+  act & ACT_BOW ? ARM_BOW : act & ACT_GUARD && held === 'shield' && off !== 'shield' ? ARM_GUARD : (held ? ARM_HOLD : 0) + sw * ARM_SWING
+/** the left arm's: a shield held up, or holding something */
+const leftArm = (act: number, off: string) => (!off ? 0 : act & ACT_GUARD && off === 'shield' ? ARM_GUARD : ARM_OFF)
 /** the right arm's walk swing (playerModel.ts PARTS: the arm's swing at a full stride) */
 const ARM_WALK = -0.6
 
@@ -83,6 +106,7 @@ const pickHit = new THREE.Vector3()
 const drawn: Pose = { x: 0, y: 0, z: 0, ry: 0 }
 // scratch for a stand-in's held item: the arm's turn, the fist below the shoulder, the item's place in it
 const armTurn = new THREE.Matrix4()
+const armBack = new THREE.Matrix4()
 const fistDown = new THREE.Matrix4().makeTranslation(0, -FIST_DOWN * RIG_SCALE, 0)
 const rigScale = new THREE.Matrix4().makeScale(RIG_SCALE, RIG_SCALE, RIG_SCALE)
 const placer = new THREE.Object3D()
@@ -149,9 +173,21 @@ type Tracked = {
   held: THREE.Mesh | null
   heldId: string
   heldAt: THREE.Matrix4 | null
+  /** the same for the off hand (a shield) */
+  heldL: THREE.Mesh | null
+  heldLId: string
+  heldLAt: THREE.Matrix4 | null
   /** the stand-in's arm swing: how far through (1 done), the server's swing count it last saw */
   swingT: number
   lastSwing: number
+  /** dead as last seen (their body fell apart then and is hidden until they come back), and when they did */
+  dead: boolean
+  revivedAt: number
+  /** their card's look (avatarCards.ts; -1 none: a bot, or no room), the look and SDK state it was chosen for */
+  card: number
+  cardLook: string
+  cardProps: string
+  cardSdk: boolean
 }
 
 const parseJson = (s: string | undefined): Record<string, never> => {
@@ -174,7 +210,7 @@ export default class RemotePlayers {
     this.walk.setUsage(THREE.DynamicDrawUsage)
     geometry.setAttribute('aWalk', this.walk)
     // per stand-in: the right arm's own move (radians: holding something, a blow, mining)
-    this.arm = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PLAYERS), 1)
+    this.arm = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PLAYERS * 2), 2)
     this.arm.setUsage(THREE.DynamicDrawUsage)
     geometry.setAttribute('aAct', this.arm)
     this.bodies = new THREE.InstancedMesh(geometry, playerMaterial(this.skins.texture), MAX_PLAYERS)
@@ -189,6 +225,17 @@ export default class RemotePlayers {
     for (let i = 0; i < MAX_PLAYERS; i++) this.bodies.setColorAt(i, WHITE)
     scene.add(this.bodies)
     this.tags = new NameTags(scene)
+    this.cards = new AvatarCards(scene)
+  }
+
+  /** the cards: pictures of the others' own avatars (beyond the dressed few) */
+  private cards: AvatarCards
+  /** the world's light on entities now (ambient + sun on a face turned towards it: main sets it) */
+  light = 1.25
+
+  /** before the frame is drawn (and counted): the next look's photographs, a step of them */
+  shootCards(renderer: THREE.WebGLRenderer) {
+    this.cards.shoot(renderer, this.now)
   }
 
   /** every player's name over their head: one draw call */
@@ -197,6 +244,11 @@ export default class RemotePlayers {
   onHurt: ((x: number, y: number, z: number) => void) | null = null
   /** another player near took a step (their feet) */
   onStep: ((x: number, y: number, z: number) => void) | null = null
+  /**
+   * a player or a bot was killed in view (not far): their body falls apart where it stood (main: particles
+   * shatter), feet at (x, y, z) facing ry, in the colours of `colors` from `at` (their skin's, playerModel.ts)
+   */
+  onShatter: ((x: number, y: number, z: number, ry: number, colors: Float32Array, at: number) => void) | null = null
   /**
    * the bodies of the others near, solid to us (control: we bump into them, no block is put inside
    * them): for each of the first `count`, x, feet, z and height, as drawn this frame
@@ -275,9 +327,11 @@ export default class RemotePlayers {
     // frame-rate independent smoothing
     this.alpha = 1 - Math.exp(-delta * 12)
     this.tags.begin()
+    this.cards.begin(this.light)
     this.solids.count = 0
     players.forEach(this.updateOne)
     this.tags.end()
+    this.cards.end()
 
     // forget players that left
     if (this.tracked.size > this.index) {
@@ -317,7 +371,7 @@ export default class RemotePlayers {
   }
 
   private addHeldLightOf = (s: Tracked) => {
-    if (s.glow && s.seen === this.frame && s.dist < 40 * 40) addHeldLight(s.x, s.y - 0.45, s.z, s.glow, s.x * 0.37 + s.z)
+    if (s.glow && !s.dead && s.seen === this.frame && s.dist < 40 * 40) addHeldLight(s.x, s.y - 0.45, s.z, s.glow, s.x * 0.37 + s.z)
   }
 
   // class-field arrow so forEach doesn't allocate a closure each frame
@@ -335,7 +389,10 @@ export default class RemotePlayers {
         pose: { speed: 0, pitch: 0, act: 0, swing: 0, crouch: 0, held: '', off: '' },
         struckAt: -1e9, hurtBit: false, hurtShown: false, hurtFrom: -1e9, stepDist: STEP_EVERY - STEP_FIRST,
         skin: 0, skinLook: '\u0000', skinSdk: false, phase: 0,
-        held: null, heldId: '', heldAt: null, swingT: 1, lastSwing: -1
+        held: null, heldId: '', heldAt: null, heldL: null, heldLId: '', heldLAt: null, swingT: 1, lastSwing: -1,
+        // (first seen dead: nothing falls apart, they are just not there)
+        dead: !!p.dead, revivedAt: -1e9,
+        card: -1, cardLook: '\u0000', cardProps: '', cardSdk: false
       }
       this.tracked.set(id, s)
     }
@@ -407,7 +464,18 @@ export default class RemotePlayers {
     // a dressed avatar out of view is not drawn (its skeleton is not worked out either)
     ndc.set(s.x, s.y - 0.8, s.z).project(this.camera)
     s.root.visible = s.dist < 9 || (ndc.z < 1 && ndc.x > -1.3 && ndc.x < 1.3 && ndc.y > -1.4 && ndc.y < 1.4)
-    this.nameTag(s, p)
+    // killed: the body falls apart at once (in view, not far), and is not drawn until they are back
+    const dead = !!p.dead
+    if (dead !== s.dead) {
+      s.dead = dead
+      if (!dead) s.revivedAt = this.now
+      else if (s.root.visible && s.dist < SHATTER_NEAR * SHATTER_NEAR) {
+        const r = s.root.position
+        this.onShatter?.(r.x, r.y, r.z, s.ry, this.skins.palettes, this.skins.paletteAt(s.skin))
+      }
+    }
+    if (dead || this.now - s.revivedAt < REVIVE_HIDE_MS) s.root.visible = false
+    else this.nameTag(s, p)
 
     // look / emote replication (ids only)
     if (s.avatar) {
@@ -444,6 +512,18 @@ export default class RemotePlayers {
       this.skins.release(s.skin)
       s.skin = next
     }
+    // a real player's card: its look photographed (once for each look), shown whenever they are not dressed
+    if (!isBot(s.playerId)) {
+      const proportions = p.proportions || ''
+      if (look !== s.cardLook || proportions !== s.cardProps || this.hasSdk !== s.cardSdk) {
+        s.cardLook = look
+        s.cardProps = proportions
+        s.cardSdk = this.hasSdk
+        const next = this.cards.take(look, proportions, this.hasSdk)
+        if (s.card >= 0) this.cards.release(s.card)
+        s.card = next
+      }
+    }
     // not dressed (yet): the stand-in, feet on the ground under their eye (a dressed one is drawn instead)
     const standIn = !(s.avatar && s.avatar.model)
     const act = p.act ?? 0
@@ -457,7 +537,18 @@ export default class RemotePlayers {
       if (act & ACT_MINE && s.swingT >= 1) s.swingT = 0
       if (s.swingT < 1) s.swingT = Math.min(1, s.swingT + this.delta / SWING_SECS)
     }
-    if (standIn && s.root.visible) {
+    if (standIn && s.root.visible && s.card >= 0 && this.cards.ready(s.card)) {
+      // their card (their own avatar's picture), and what they hold in front of it
+      const r = s.root.position
+      const walk = act & ACT_SIT ? 0 : pose.speed
+      this.cards.add(s.card, r.x, r.y, r.z, s.ry, this.camera.position.x, this.camera.position.z, walk, s.phase, 1 - pose.crouch * CROUCH_SQUASH, s.hurtShown)
+      const held = p.held ?? ''
+      const off = p.off ?? ''
+      const sw = s.swingT < 1 ? Math.sin(Math.sqrt(s.swingT) * Math.PI) : 0
+      const squash = 1 - pose.crouch * CROUCH_SQUASH
+      this.holdStandIn(s, false, held, rightArm(act, held, off, sw), squash)
+      this.holdStandIn(s, true, off, leftArm(act, off), squash)
+    } else if (standIn && s.root.visible) {
       const k = this.boxes++
       const squash = 1 - pose.crouch * CROUCH_SQUASH
       dummy.position.copy(s.root.position)
@@ -476,46 +567,68 @@ export default class RemotePlayers {
       // the right arm: a little forwards holding something, up and across in a swing (the walk's own
       // swing is the shader's), and what it holds in its fist
       const held = p.held ?? ''
+      const off = p.off ?? ''
       const sw = s.swingT < 1 ? Math.sin(Math.sqrt(s.swingT) * Math.PI) : 0
-      const move = (held ? ARM_HOLD : 0) + sw * ARM_SWING
-      ;(this.arm.array as Float32Array)[k] = move
-      this.holdStandIn(s, held, Math.sin(s.phase) * ARM_WALK * walk + move, squash)
-    } else if (s.held) s.held.visible = false
+      const move = rightArm(act, held, off, sw)
+      const moveL = leftArm(act, off)
+      const arms = this.arm.array as Float32Array
+      arms[k * 2] = move
+      arms[k * 2 + 1] = moveL
+      this.holdStandIn(s, false, held, Math.sin(s.phase) * ARM_WALK * walk + move, squash)
+      this.holdStandIn(s, true, off, Math.sin(s.phase) * ARM_WALK_L * walk + moveL, squash)
+    } else {
+      if (s.held) s.held.visible = false
+      if (s.heldL) s.heldL.visible = false
+    }
 
     this.index++
   }
 
   /**
    * A stand-in's held item: the dressed rig's own mesh for it (shared geometry and material), in the fist
-   * of the right arm as the shader turns it (arm: radians about the shoulder; squash: a sneak's). Near
-   * ones only (HELD_FAR); the mesh is made the first time they hold anything, then reused.
+   * of the right arm (or the left: the off hand) as the shader turns it (arm: radians about the shoulder;
+   * squash: a sneak's). A shield keeps facing forwards whatever the arm does (held up, it covers the chest;
+   * turned with the arm it showed the sky its face). Near ones only (HELD_FAR); the mesh is made the first
+   * time they hold anything, then reused.
    */
-  private holdStandIn(s: Tracked, id: string, arm: number, squash: number) {
+  private holdStandIn(s: Tracked, left: boolean, id: string, arm: number, squash: number) {
     const model = id && s.dist < this.heldFar2 ? heldModelFor(id) : null
+    let mesh = left ? s.heldL : s.held
     if (!model) {
-      if (s.held) s.held.visible = false
+      if (mesh) mesh.visible = false
       return
     }
-    let mesh = s.held
-    let at = s.heldAt
+    let at = left ? s.heldLAt : s.heldAt
     if (!mesh || !at) {
-      mesh = s.held = new THREE.Mesh(model.mesh.geometry, model.mesh.material)
-      at = s.heldAt = new THREE.Matrix4()
+      mesh = new THREE.Mesh(model.mesh.geometry, model.mesh.material)
+      at = new THREE.Matrix4()
       mesh.matrixAutoUpdate = false
-      s.heldId = ''
       s.root.add(mesh)
+      if (left) {
+        s.heldL = mesh
+        s.heldLAt = at
+        s.heldLId = ''
+      } else {
+        s.held = mesh
+        s.heldAt = at
+        s.heldId = ''
+      }
     }
-    if (id !== s.heldId) {
-      s.heldId = id
+    if (id !== (left ? s.heldLId : s.heldId)) {
+      if (left) s.heldLId = id
+      else s.heldId = id
       mesh.geometry = model.mesh.geometry
       mesh.material = model.mesh.material
-      placeHeld(placer, model, id, true)
+      placeHeld(placer, model, id, !left)
       placer.updateMatrix()
       at.multiplyMatrices(rigScale, placer.matrix)
     }
     mesh.visible = true
     armTurn.makeRotationX(arm)
-    mesh.matrix.makeTranslation(RIGHT_HINGE[0], RIGHT_HINGE[1] * squash, RIGHT_HINGE[2]).multiply(armTurn).multiply(fistDown).multiply(at)
+    const h = left ? LEFT_HINGE : RIGHT_HINGE
+    mesh.matrix.makeTranslation(h[0], h[1] * squash, h[2]).multiply(armTurn).multiply(fistDown)
+    if (id === 'shield') mesh.matrix.multiply(armBack.makeRotationX(-arm))
+    mesh.matrix.multiply(at)
   }
 
   /** the name over a player's head (the GPU places, sizes and fades it) */
@@ -532,7 +645,7 @@ export default class RemotePlayers {
     if (s.cell < 0 || s.dist >= NAME_FAR * NAME_FAR) return
     // above the avatar's own head (tall, big-headed or hatted avatars reach above the usual height)
     let y = s.y + NAME_UP
-    const top = s.avatar?.root.visible ? s.avatar.measureTop(this.now) : 0
+    const top = s.avatar?.root.visible ? s.avatar.measureTop(this.now) : s.card >= 0 && this.cards.ready(s.card) ? this.cards.top(s.card) : 0
     if (top > 0) y = Math.max(y, s.root.position.y + top + 0.22)
     this.tags.add(s.cell, s.x, y, s.z)
   }
@@ -663,6 +776,7 @@ export default class RemotePlayers {
 
   private remove(id: string, s: Tracked) {
     s.avatar?.dispose()
+    if (s.card >= 0) this.cards.release(s.card)
     this.tags.release(s.cell)
     this.skins.release(s.skin)
     this.scene.remove(s.root)
@@ -686,5 +800,6 @@ export default class RemotePlayers {
     this.bodies.dispose()
     this.skins.dispose()
     this.tags.dispose()
+    this.cards.dispose()
   }
 }

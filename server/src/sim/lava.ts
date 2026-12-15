@@ -49,9 +49,9 @@ export const END_SECONDS = 9
  *   0:00  loot (the lava stays in the sea round the island)
  *   3:00  fighting opens, with a bounty on the leader for 3 minutes (a new one after each is claimed)
  *   6:00  double points for 3 minutes: a kill counts as two kills
+ *   7:30  the hot zone for a minute, in the double points (the user, 2026-12-15: "hot zone eka 7:30 ta")
  *   9:00  the red zone comes up and closes in slowly, about 2 minutes (ZONE_STAGES)
  *  11:00  the final flood: the lava leaves the sea and fills the island, up to the cap by 15:00
- * (the hot zone is not in it: HOT_AT never comes; it was 6:00 to 7:00 in the 8:30 round before)
  */
 /**
  * the hour a Lava Survival world always shows (late morning: bright, long shadows off): the server's
@@ -69,9 +69,13 @@ export const BOUNTY_END = BOUNTY_AT + 180
 /** double points (the user, 2026-12-15: 3 minutes, and a kill in it counts as two kills) */
 export const DOUBLE_AT = BOUNTY_END
 export const DOUBLE_END = DOUBLE_AT + 180
-/** the hot zone: off (not in the user's round plan of 2026-12-15) */
-export const HOT_AT = Infinity
-export const HOT_END = Infinity
+/**
+ * the hot zone: a gold square, a point every HOT_EVERY seconds to everyone in it, for a minute from 7:30
+ * (the user, 2026-12-15; it was off for a while that day, not being in the 15 minute plan; 6:00 to 7:00
+ * in the 8:30 round before). Inside the double points, so the fights over it count twice
+ */
+export const HOT_AT = 450
+export const HOT_END = HOT_AT + 60
 export const FLOOD_AT = 660
 /** the round's whole time: the flood is at the cap by then (the user, 2026-12-15: 15 minutes) */
 export const ROUND_SECONDS = 900
@@ -164,6 +168,8 @@ export const ANNOUNCEMENTS: { at: number; title: string; sub: string }[] = [
   // (the bounty starts with the fighting: rooms/lavaMatch.ts marks the leader on this one)
   { at: PVP_AT, title: 'PVP IS NOW ENABLED!', sub: `Bounty for 3 minutes: the leader is marked, take them down for +${POINTS_BOUNTY}` },
   { at: DOUBLE_AT, title: 'DOUBLE POINTS!', sub: 'For 3 minutes every kill counts as 2 kills' },
+  // (rooms/lavaMatch.ts puts the gold square down on this one)
+  { at: HOT_AT, title: 'HOT ZONE!', sub: `Stand in the gold square: +${POINTS_HOT} point every ${HOT_EVERY} s` },
   { at: ZONE_AT, title: 'RED ZONE CLOSING!', sub: 'It closes in slowly: stay inside the white wall' },
   { at: FINAL_ZONE_AT, title: 'FINAL ZONE!', sub: 'The last safe spot: hold it' },
   { at: FLOOD_AT, title: 'FINAL FLOOD!', sub: 'The lava floods up: build high and survive!' }
@@ -321,6 +327,16 @@ export const zoneNext = (t: number) => {
 export const zoneClosing = (t: number) => {
   for (let k = 0; k < ZONE_STAGES.length; k++) if (t >= ZONE_STAGES[k].from && t < ZONE_STAGES[k].to) return true
   return false
+}
+
+/**
+ * the sidebar's line for the hot zone (in the row the red zone has later; the next event's row says the
+ * double points it comes in): from the double points on, when it comes and when it ends; else null
+ */
+export const hotLine = (t: number): { label: string; left: number } | null => {
+  if (t >= DOUBLE_AT && t < HOT_AT) return { label: 'Hot zone in', left: HOT_AT - t }
+  if (hotOn(t)) return { label: 'Hot zone', left: HOT_END - t }
+  return null
 }
 
 /** the sidebar's line for the zone: what it does next and how long, or null (not up yet) */

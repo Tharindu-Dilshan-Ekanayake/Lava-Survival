@@ -705,6 +705,18 @@ export default class Control {
     return false
   }
 
+  /**
+   * the targeted block's id when a right-click opens its screen (a chest, a barrel, a crafting table, a
+   * furnace, a stonecutter, an anvil...), else 0 (also while sneaking: a block in hand is placed then).
+   * For the hint under the crosshair (ui/openPrompt.ts); no allocation
+   */
+  openTarget() {
+    const t = this.target
+    if (!t.valid || this.keys.sneak) return 0
+    const id = t.id
+    return id === B.crafting_table || id === B.stonecutter || isFurnace(id) || isContainer(id) || stationOf(id) !== null ? id : 0
+  }
+
   /** the targeted block opens or is used by a right-click (that comes before a bow or shield) */
   private targetOpens() {
     const t = this.target

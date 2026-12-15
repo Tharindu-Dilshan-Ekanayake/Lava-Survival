@@ -33,7 +33,9 @@ The game joins a Lava Survival match by itself as soon as it has loaded: there i
 play button (the user, 2026-12-14). `UI.autoJoin` (`/api/quickplay?mode=lava`, a world of mode `lava`) runs
 at the first frame, always, even with `?roomId=` (it waits for that join and takes over only if it fails).
 The other modes stay in the code; the menu is hidden in Lava by `.lava-title` in `client/src/style.css` and
-is only the pause menu now.
+is only the pause menu now: Resume and Options.... It has no Exit, no Leave Server and no Achievements
+button (taken out, the user, 2026-12-15; `#save` shows only as Save and Exit in a single player world,
+`refreshTitleButtons`): a player leaves a match by closing the game.
 
 - **One loading screen, from the first byte into the lobby** (`#boot.load` in `client/index.html`, styled
   inline so it paints before any script). Built of blocks like the game (the user, 2026-12-14): a wall
@@ -82,11 +84,49 @@ is only the pause menu now.
   to build up on, and from PvP it comes to fight, staying inside the safe zone and building up over the
   lava (it stays on its tower rather than walking down to low ground). Easy on purpose: slower than a
   player (2.9 / 3.9 blocks a second), a swing every 1.4 to 2.1 s, 30% of them missing, softer blows
-  (70%), at most 2 bots on the same one, and it runs off when low. A bot stuck on its way (no nearer in
-  3 s) gives up that block, item or foe for a while, digs out a roof over its head or builds up a
-  block. Measured headless (3 seeds, 22 minutes each, one unkillable player): bots mine, craft, fight
-  and kill each other and hit the player; about 0.1 ms a room step for five bots (worst 29 ms, the
-  island's fill).
+  (70%), at most 2 bots on the same bot and **one on the same player**, and it runs off when low. A bot
+  stuck on its way (no nearer in 3 s) gives up that block, item or foe for a while, digs out a roof over
+  its head or builds up a block. Measured headless (3 seeds, 22 minutes each, one unkillable player):
+  bots mine, craft, fight and kill each other and hit the player; about 0.1 ms a room step for five bots
+  (worst 29 ms, the island's fill).
+  **The fight** (the user, 2026-12-15: they fight well, with the bots and with us, still easy to beat;
+  `duel`). They look for fights 3 s after PvP opens (`HUNT_FROM`), 24 blocks round (44 with a better
+  sword than wood, or a minute in). Close in (under 5 blocks, about level) a bot circles its foe at 3.1
+  blocks (`CIRCLE`: out of its own reach 2.7, in a player's 3.5), going the other way now and then,
+  hops now and then (no harder blow in the air, never a critical one), dashes in when its swing is
+  ready and steps back 0.5 s after it: the player's turn. Struck by someone else while it fights, it
+  turns on them 60% of the time when they are about as near. A long chase gives way to a foe at less
+  than half the distance, and one not come close in 14 s is given up (`CHASE_MOST`): bots running after
+  bots that run after others had chased round the island. Their jump had topped out at 0.78 of a block
+  (velocity first at 10 steps a second), so no step up a block was cleared and chasing bots hopped on
+  the spot: it is worked out exactly over the step now (1.15). Measured in a round (server jumped to
+  12 s before PvP, stone swords): all 5 bots fighting by PvP + 6 s, close in 75-90% circling at 2.9 to
+  3.1 blocks, 2-5 bot-on-bot hits every 3 s and bots taking each other down; a player standing still
+  takes a blow about every 3 s (3.15 with a stone sword: 20 to 9.4 in 10 s); fighting back with a stone
+  sword a player takes a bot down in 2 s (3 blows).
+  **Bows** (the user, 2026-12-15: bots shoot too; `archery`). Half the bots come onto the island with a
+  bow and 6 to 12 arrows (`BOW_SHARE`, once a round, as if from a chest; what the fallen drop is picked
+  up as well). A foe 7 to 26 blocks off in plain sight (their middle, else their head): it stands, draws
+  1.1 to 1.5 s (`ACT_BOW`: a stand-in holds its arm and bow straight out) and shoots, aimed over the
+  arrow's drop with a wobble of up to 0.12 rad (`AIM_WOBBLE`), a 0.9 draw (never a full draw's critical
+  shot) at 0.35 of a player's blow (`BOT_ARROW`, `session.shoot`'s new `scale`: 3.15); 3 shots a foe
+  (`VOLLEY`), going on after them between shots, then in with the sword. Out of sight while drawing it
+  holds the bow up to 2.6 s for a clear shot (`DRAW_HOLD`; letting it down every time it lost sight had
+  cancelled most draws). Measured (every bot with a bow): 10 to 17 shots a minute among five bots, 6 of
+  10 hitting at 14 blocks on average; a player is shot 2 or 3 times as a bot comes in, then fights it as
+  before.
+  **Shields** (the user, 2026-12-15: bots use shields too; `guard`). Half the bots come onto the island
+  with a shield in the off hand (`SHIELD_SHARE`; one picked up goes there, `wearShield`). It is the
+  session's own guard (`setGuard`: blocks a blow or arrow from the front after 0.25 s), shown as
+  `ACT_GUARD` and the room state's `off`. Circling, it goes up and down in spells (0.9-1.7 s up,
+  0.7-1.4 s down), never in the dash, the blow or the step back (the player's turn), and a blow from the
+  side gets past it; it goes up 0.45-0.95 s after its foe starts drawing a bow (further than 3 blocks);
+  60% speed behind it; down out of a fight (`setMode`). Measured (every bot with one): up 14-31% of the
+  time close in, 1-2 bot blows blocked every 3 s; a player still takes a hurt bot down in 0.7 s.
+  Stand-ins show the off hand now (`holdStandIn(left)`, `aAct` a vec2: x the right arm, y the left;
+  `LEFT_HINGE`): a shield at the side, held up in front with ACT_GUARD, always facing forwards (turned
+  with the arm it had shown the sky its face). At most one more draw call per near stand-in with
+  something in its off hand.
 - **Only the lava puts you out** (the user, 2026-12-14; `died` in `server/src/rooms/lavaMatch.ts`). Taken
   down by another player (or a bot) anywhere but the lava, a player stays in the round: the death screen
   says **SLAIN!** "By (their name) · Back on the island in 3" (its button waits, "Respawning..."), and 3 s later
@@ -205,9 +245,11 @@ is only the pause menu now.
   - Nothing lies over the card (a kill line sat on it). The chat's lines (kills, falls) go under the
     logos on the left sideways, and under the card upright (`lava/index.ts` measures where the card ends
     into `--side-b`). Three lines at most, the newest at the bottom; typing shows more.
-  - The round's big words (ROUND 1, FIGHT!) and, on a short screen, the lobby's countdown go in the
-    middle under the chat's lines sideways (120 px down, never as wide as the card); upright, in the
-    middle of the screen. Their small line wraps.
+  - The round's big words (ROUND 1, BOUNTY ON YOU!) are small and high on a phone, never near the
+    crosshair (the user, 2026-12-15: big in the middle of the screen they got in the way of the play).
+    They take the chat's place: sideways in the top left, 56 px down, never as wide as the card; upright
+    under the card. The chat's lines make way while they are up (3.8 s). Title 22 px (20 upright), small
+    line 12 px, which wraps.
   - Sideways the pause menu's buttons start 60 px down, under the logos.
   - While an inventory, chest or crafting panel is open, the card makes way.
 - **Riches** (the user, 2026-12-14: everything quick to find and easy to mine):
@@ -269,11 +311,13 @@ is only the pause menu now.
   | 0:00-3:00 | loot (the lava stays in the sea round the island until 11:00) |
   | 3:00-6:00 | PvP opens with a **bounty**: the leader is marked with a beam, +3 for the kill; 10 s after one is claimed (or its player is out) the new leader is marked (`BOUNTY_AGAIN` in `lavaMatch.ts`) |
   | 6:00-9:00 | **double points**: a kill counts as two kills, +2 points and 2 on the round's kill count ("+2 Kill x2: counts as 2 kills") |
+  | 7:30-8:30 | the **hot zone** (the user, 2026-12-15: "hot zone eka 7:30 ta"), in the double points: a gold square (7 x 7) somewhere in the third red zone circle's ground, +1 point every 3 s to everyone in it. The sidebar's fifth row (the red zone's later) says "Hot zone in" from 6:00 and "Hot zone ends in" while it is on; the fourth keeps the double points |
   | 9:00-10:45 | the **red zone** comes up and closes in slowly, stage after stage (below) |
   | 11:00-15:00 | the **final flood**: the lava leaves the sea and fills the island, up to the cap by 15:00 |
 
-  Kill = 1 point, win = +5. Last player standing wins. The hot zone is not in this plan: `HOT_AT` never
-  comes (its code, picture and sound stay; it was 6:00-7:00 in the 8:30 round before).
+  Kill = 1 point (2 in the double points), bounty +3, hot zone +1 every 3 s, win = +5. Last player
+  standing wins. (The hot zone was off for a while on 2026-12-15, not being in the 15 minute plan; it
+  was 6:00-7:00 in the 8:30 round before.)
 - **The red zone** (the user, 2026-12-14; `ZONE_STAGES`, `zonesFor`, `zoneAt` in `server/src/sim/lava.ts`):
   none while everyone loots and mines (the lava sea is the map's edge then), and since 2026-12-15 none
   until double points end. It is a **circle** (the user, 2026-12-14: not a square, and not in the middle
@@ -512,6 +556,15 @@ is only the pause menu now.
   items and turns the other back into a single chest. Breaking a chest (or a creeper) drops
   it and everything in it. In multiplayer every player sees the same contents, live, and the
   server checks each move (the chest must be within reach).
+- **The open hint** (the user, 2026-12-15: new players did not know how to open a chest or a crafting
+  table): while a chest, barrel, crafting table, furnace, stonecutter or anvil (anything a right-click
+  opens, `Control.openTarget`) is in the crosshair and in reach, a dark pill under the crosshair says how,
+  as the player plays: with a mouse "(mouse, right button lit) Right-click to open the chest"; on a phone
+  with the Attack and Use buttons "Press (the Use button's cube) to open the chest", and the Use button
+  pulses (a transform, 1 s); in tap mode "Tap the screen to open the chest" (`ui/openPrompt.ts`). Not
+  while sneaking (a block in hand is placed then), dead, with a screen or the menu open, or while the
+  mouse is not yet the game's ("Click to play": no block is outlined then either). Two numbers
+  compared a frame; the DOM changes only when the block looked at does.
 - **Beds**: sheep drop white wool; 3 wool over 3 planks make a bed (two blocks long, placed
   the way you look, 9/16 high: you step onto it). Right-click it to set your respawn point;
   at night (no monsters within 8 blocks) you sleep and the night passes. In multiplayer every
@@ -1535,7 +1588,31 @@ island out of what comes.
     Without the platform SDK (not loaded yet, or blocked) a dressed avatar is still built from
     `player.glb`, in the player's plain skin from the CDN; it is dressed properly once the SDK is
     there. If `player.glb` does not load, it is tried again every 15 s.
-  - **Stand-ins** (`client/src/network/playerModel.ts`). Everyone else is the avatar's own body, not
+  - **Cards** (`client/src/network/avatarCards.ts`; the user, 2026-12-15: on low graphics too, players
+    far off must look like their own avatar). Every real player who is not dressed is a picture of
+    their own dressed avatar: hats, hair, accessories and body shape included. Each look is dressed
+    once on an avatar of our own, off screen, and photographed from 8 sides, standing and at both
+    strides (24 small orthographic pictures). The card turns to the camera and shows the side we see
+    them from; it steps through the strides as they walk, goes red when hurt, squashes when they
+    sneak, and is lit like the world. What they hold is drawn in front of it, near ones only, as for
+    the stand-ins. The name sits above the look's measured top.
+    A sheet holds 6 looks: 512 x 512 on a phone (1 MB, pictures 32 x 48) and 1024 x 1024 on a
+    computer (4 MB, pictures 64 x 96), 3 sheets at most. Each sheet is one draw call for all its cards
+    (2 triangles each). Looks are photographed one at a time, one pose a frame (8 small renders before
+    the frame, not counted against its budget). A look must hold still for 0.9 s first (1.2 s at
+    least, 12 s at most), and a texture still loading or a skin still showing the built-in one waits.
+    A lost WebGL context takes the photographs with it, so they are taken again. Bots stay stand-ins.
+    The skeleton is worked out once per render frame, and the game counts its own frames, so each of
+    the 8 renders moves the counter on (without that, all 8 showed the first side).
+  - **Death** (the user, 2026-12-15: a killed body stood there for seconds). A player or a bot that
+    dies falls apart at once: it is hidden, and pieces in its own skin's colours (6 sampled from
+    each body part when the skin loads, `SkinAtlas.palettes`) burst out from its middle. They fall,
+    lie in a heap and blink out within about 2 s (`BlockParticles.shatter`; 32 / 48 / 48 pieces on
+    LOW / MEDIUM / HIGH, from the block crumbs' pool: no draw call added, none with the particles off),
+    with a pop. Nothing is drawn of them, and no name shows, until they are back. They stay hidden
+    0.45 s after that, while their new place arrives. Only within 64 blocks and in view.
+  - **Stand-ins** (`client/src/network/playerModel.ts`). Bots, and a player whose look is still being
+    photographed, are the avatar's own body, not
     a plain box: `player.glb`'s six boxes with its skin layout (read from its UVs), in the player's
     own skin. Their legs and arms swing as they walk (wider when they sprint), the head looks up and
     down, and sneaking squats them so the eye stays where the sneaking eye is. They use the mobs'
@@ -1915,7 +1992,8 @@ Like the rest of the game's art, their textures and icons are original pixel art
   their side. Survival keeps far players hidden.
 - **Waypoints.** `B` marks the spot you stand on, or name one in the world map (Add here). They
   float in the world with their distance, show on both maps, and can be hidden, recoloured or
-  deleted from the world map. Dying adds a `Death` waypoint where you fell. Up to 32 per world,
+  deleted from the world map. Dying adds a `Death` waypoint where you fell (not in Lava Survival, the user, 2026-12-15: no mark
+  where you died before; `Waypoints.clearDeath` takes one saved earlier away on joining and on dying). Up to 32 per world,
   saved with single player saves and, in multiplayer, with your Boxity account per world.
 
 ## Jobs, daily rewards, achievements, Star Fall (2026-12-07)
@@ -1942,8 +2020,8 @@ Four things that give a reason to come back, all original content, single player
   on the device (`minebuild-feats:<scope>`): items ever held (Inventory.seen), blocks placed / broken,
   distance walked, heights and far lands, mornings slept into, trades, jobs, kills and tamings (the
   sim's `feat` events), a fallen star, the streak. A gold banner with the `achieve` chime; the list
-  (progress bars for counters) from the title's **Achievements** button. Creative counts only the
-  exploring ones (everything else there is free).
+  (progress bars for counters) is no longer on any button (taken out of the menu, the user, 2026-12-15;
+  `FeatsUI.open` is still there). Creative counts only the exploring ones (everything else there is free).
 - **Star Fall** (`GameSession.tickStar`). Around midnight (not in One Block) a star falls 40 - 90
   blocks from a random player onto open ground: a bright streak across the sky (`MobRenderer.star`),
   a toast with the compass way and distance (multiplayer: a chat line with the place), then a Star

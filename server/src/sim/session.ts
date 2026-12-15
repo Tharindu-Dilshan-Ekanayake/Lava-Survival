@@ -2126,9 +2126,10 @@ export class GameSession {
 
   /**
    * let go of a drawn bow along (dx, dy, dz); `lag`: how long ago (seconds) the shooter saw the others
-   * where they aimed (the browser's word, at most ARROW_REWIND)
+   * where they aimed (the browser's word, at most ARROW_REWIND); `scale`: the blow's share (a Lava Survival
+   * bot's softer hand: rooms/lavaBots.ts)
    */
-  shoot(p: SimPlayer, dx: number, dy: number, dz: number, power: number, inv: Inventory, lag = 0) {
+  shoot(p: SimPlayer, dx: number, dy: number, dz: number, power: number, inv: Inventory, lag = 0, scale = 1) {
     if (p.dead || ![dx, dy, dz, power].every(Number.isFinite)) return false
     if (ITEM_REGISTRY.get(inv.held?.id ?? '')?.use !== 'bow') return false
     const len = Math.hypot(dx, dy, dz)
@@ -2164,7 +2165,7 @@ export class GameSession {
     const back = Number.isFinite(lag) ? Math.max(0, Math.min(ARROW_REWIND, lag)) : 0
     // (a short draw still flies a fair way: arrowFlight; its blow is the draw's)
     const path = traceArrow(fx, fy, fz, ux, uy, uz, arrowFlight(power), (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.arrowBoxes(p, this.time - back), this.arrowPath)
-    const damage = arrowDamage(power, this.random) * longshotFactor(longshot)
+    const damage = arrowDamage(power, this.random) * longshotFactor(longshot) * scale
     // survival multiplayer: it flies into another player (it lands when it gets there)
     if (path.mobId <= -2) {
       const target = this.arrowTargets[-path.mobId - 2]
