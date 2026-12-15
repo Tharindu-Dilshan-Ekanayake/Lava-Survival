@@ -376,7 +376,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private creating = false
   private viewTick = 0
   /** what the room listing shows (worldId must stay in it: joins by world id match on it) */
-  private listingMeta: { worldId: string; publicName: string; online: number; maxOnline: number; persistent: boolean } = { worldId: '', publicName: '', online: 0, maxOnline: LAVA_MAX_ONLINE, persistent: false }
+  private listingMeta: { worldId: string; publicName: string; online: number; maxOnline: number; persistent: boolean; unlisted: boolean } = { worldId: '', publicName: '', online: 0, maxOnline: LAVA_MAX_ONLINE, persistent: false, unlisted: false }
   private furnacePos = new Map<string, [number, number]>()
   /** chunks edited since the last save */
   private dirtyChunks = new Set<number>()
@@ -1439,7 +1439,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     this.lava?.start()
     this.state.time = this.session.time
     // the world id in the listing: joinOrCreate({ worldId }) finds this room (filterBy), Browse lists it
-    this.listingMeta = { worldId: this.worldId, publicName: this.meta.publicName ?? this.worldId, online: 0, maxOnline: this.seats.max, persistent: this.persistent }
+    this.listingMeta = { worldId: this.worldId, publicName: this.meta.publicName ?? this.worldId, online: 0, maxOnline: this.seats.max, persistent: this.persistent, unlisted: !!this.meta.private }
     this.setMetadata({ ...this.listingMeta })
 
     if (statsEnabled) roomStats.set(this.roomId, () => this.takeStats())
