@@ -10,6 +10,7 @@ import { menuEndpoints } from './api/menu.ts'
 import { statsEndpoints } from './api/stats.ts'
 import { onlineEndpoints } from './api/online.ts'
 import { saveEndpoints } from './api/saves.ts'
+import { installRoomReporter } from './bloxity/roomReporter.ts'
 import { checkContent, contentSummary } from './sim/checkContent.ts'
 import {
   BLOXITY_API_URL,
@@ -90,4 +91,6 @@ listen(server, port).then(() => {
   console.log(
     `[bloxity] env=${BLOXITY_ENV} api=${BLOXITY_API_URL} game=${BLOXITY_GAME_SLUG}`
   )
+  // the live rooms to Boxity's room directory ("Open Rooms" on the game page); a no-op outside Boxity hosting
+  installRoomReporter()
 })
