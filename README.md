@@ -225,7 +225,12 @@ button (taken out, the user, 2026-12-15; `#save` shows only as Save and Exit in 
   ("Too close: build up!", "Jump out and build up, now!"; `NEXT_SAY`, `ZONE_SAY`; it never widens the
   sidebar). Smaller since the user asked, 2026-12-15:
   - the board shows the round's first two, then you at your own place with a YOU tag (`BOARD_TOP`; a
-    dotted line over your row when places are skipped). It no longer lists everyone, or names its columns;
+    dotted line over your row when places are skipped). It no longer lists everyone, or names its columns.
+    Since the user asked, the same day, your place shows however far down you are (it stopped at 5th:
+    the server sent the top 5 only). The server now sends everyone in the round with their session id
+    (`state.lava.board`, at most the room's 15, only when it changes), and each browser finds its own row
+    by that id, not by name (two players of one name, or a bot's, no longer light up both). Tested with
+    11 players: 11th and then 8th place showed under the first two, the 11 fitting its block;
   - when the round is over, only "Round over" and "Back to the lobby in 0:09" (the lava's 0 blocks and a
     round time of 0:00 said nothing);
   - while the pause menu or Options is open, the whole match HUD and the chat's passing lines make way
@@ -318,6 +323,19 @@ button (taken out, the user, 2026-12-15; `#save` shows only as Save and Exit in 
   Kill = 1 point (2 in the double points), bounty +3, hot zone +1 every 3 s, win = +5. Last player
   standing wins. (The hot zone was off for a while on 2026-12-15, not being in the 15 minute plan; it
   was 6:00-7:00 in the 8:30 round before.)
+- **Boxity leaderboards** (the user, 2026-12-15: points, wins and time played, each the total over
+  every round: 12 points in one round and 5 in the next make 17). Three boards on the game's Boxity
+  page and behind Boxity's trophy button, each with This Week and All Time: **Points** (every point a
+  round gives, the win's +5 too), **Wins** (rounds won) and **Minutes Played** (time in a Lava Survival
+  room: the lobby, the round and watching it; counted every 10 s, a part minute of 30 s or more counts
+  as one as a player leaves). Only signed-in players rank (guests and bots never). The boards are
+  `server/src/sim/boards.ts` (all `sum`, weekly; declared by the browser right after the SDK starts,
+  `client/src/bloxity/index.ts`); only the server submits (`server/src/bloxity/leaderboard.ts`: what
+  `lavaMatch.ts` gives, sent every 20 s, at each round's end and as a room closes; a failed report goes
+  again with the next; nothing without `BLOXITY_REPORT_TOKEN`, so nothing in local dev). Tested
+  against a stand-in Boxity API: rounds of 12 + 5 + 5 points and three wins made Points 37 (with the
+  wins' +5s), Wins 3; 110 s in the room made 2 minutes; a 500 answer was sent again 20 s later; the
+  guest beside them was never sent. The round's own board on the sidebar is unchanged.
 - **The red zone** (the user, 2026-12-14; `ZONE_STAGES`, `zonesFor`, `zoneAt` in `server/src/sim/lava.ts`):
   none while everyone loots and mines (the lava sea is the map's edge then), and since 2026-12-15 none
   until double points end. It is a **circle** (the user, 2026-12-14: not a square, and not in the middle

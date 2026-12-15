@@ -2,7 +2,7 @@
 gameSlug: lava-survival
 hostingId: lava-survival
 canDie: true
-hasScore: false
+hasScore: true
 gameplayAds: false
 screens: [menu, lobby, panel, gameplay]
 roomSize: 15
@@ -11,18 +11,28 @@ sdk: https://sdk.bloxity.io/legion-sdk.min.js
 
 # Boxity integration notes
 
-Answers the integration needs from the developer. hasScore was read from the
-code (a sandbox with no score of any kind); change it here and in the code if
-the design changes.
+Answers the integration needs from the developer. hasScore: the developer
+(2026-12-15) asked for points, wins and time played, each the total over every
+round played.
 
 - **canDie: true** - survival mode: fall damage, starvation, drowning, lava,
   cactus, mobs. On death the
   game shows its own centred death UI and calls `Legion.SDK.deathScreen.show()`;
   the Respawn button follows Boxity's countdown ([ui/hud](client/src/ui/hud/index.ts)).
-- **hasScore: false** - a creative sandbox with no points, time or kills, so
-  no leaderboards are declared. If a score is added later, declare the boards
-  once with `Legion.SDK.leaderboard.define([...])` right after init in
-  [bloxity/index.ts](client/src/bloxity/index.ts) (ids are permanent).
+- **hasScore: true** - three Boxity leaderboards, all `sum` and weekly (Boxity
+  shows This Week and All Time): `points` (Points: every point a round gives),
+  `wins` (Wins: rounds won) and `minutes` (Minutes Played: time in a Lava
+  Survival room, lobby and watching included). The list is
+  [sim/boards.ts](server/src/sim/boards.ts); the browser declares it right after
+  init in [bloxity/index.ts](client/src/bloxity/index.ts) (the trophy button).
+  Only the game server submits:
+  [bloxity/leaderboard.ts](server/src/bloxity/leaderboard.ts) adds up what
+  [rooms/lavaMatch.ts](server/src/rooms/lavaMatch.ts) gives signed-in players
+  (guests and bots never rank) and posts it to
+  `/v1/leaderboards/hosted/{BLOXITY_GAME_ID}/report` every 20 s, at each
+  round's end and as a room closes; nothing is sent without
+  `BLOXITY_REPORT_TOKEN` (local dev). Board ids are permanent, and settings
+  changed after the first declaration are changed in the Boxity dashboard.
 - **gameplayAds: false** - gameplay is reported as a screen so Boxity can
   manage it, but banners during play stay off (default).
 - **Rewarded ads** - not wired: the game has no revive, boost or currency to
@@ -33,6 +43,7 @@ the design changes.
 | Concern | File |
 | --- | --- |
 | SDK init, auth source of truth, settings, ads, chat, player events | `client/src/bloxity/index.ts` |
+| Leaderboards (points, wins, minutes played): the boards, the server's reports | `server/src/sim/boards.ts`, `server/src/bloxity/leaderboard.ts`, hooks in `server/src/rooms/lavaMatch.ts`; declared in `client/src/bloxity/index.ts` |
 | Environment helper (never derived from hostname) | `client/src/bloxity/env.ts`, `server/src/bloxity/env.ts` |
 | Quality presets (LOW / MEDIUM / HIGH) | `client/src/bloxity/quality.ts` |
 | Other players' avatars (character kit / manual / custom character), emotes | `client/src/bloxity/avatar.ts`, `client/src/network/remotePlayers.ts` |

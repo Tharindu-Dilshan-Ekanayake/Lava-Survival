@@ -23,6 +23,9 @@
  * - lava_end { winner, points, place, of, mine, kills } the round is over
  * - lava_point { n, why }     points just earned
  * - lava_burn {}              left deep in the lava: the browser burns the player down now
+ *
+ * Boxity's leaderboards (sim/boards.ts, sent by bloxity/leaderboard.ts) add up, for every signed-in
+ * player: each point given here, each round won, and the minutes spent in the room.
  */
 import type { Client } from 'colyseus'
 import { EYE_HEIGHT } from '../sim/constants.ts'
@@ -75,6 +78,8 @@ import {
 } from '../sim/lava.ts'
 import { B, LEAVES, LIQUID, LOGS, SOLID } from '../sim/blocks.ts'
 import { hash32 } from '../sim/random.ts'
+import { BOARD_POINTS, BOARD_WINS } from '../sim/boards.ts'
+import { addPlaytime, addScore, endPlaytime, flushBoards } from '../bloxity/leaderboard.ts'
 import { buildLobby, clearZone } from './lavaLobby.ts'
 import { arenaChunks, seedArena } from './lavaOres.ts'
 import type { WorldState } from './schema/WorldState.ts'
@@ -89,6 +94,8 @@ export type LavaHost = {
   clients(): Client[]
   inventory(id: string): Inventory | null
   nameOf(id: string): string
+  /** the player's Boxity account ('legion_<id>'), null for a guest or a bot (the leaderboards) */
+  accountOf(id: string): string | null
   /** the player's inventory changed on the server: send it */
   invChanged(id: string): void
   /** where the player comes back after a death (and is told so) */
@@ -119,6 +126,8 @@ const CAP_GRACE = 25
 const ZONE_CLEAR_AT = 4
 /** a new bounty this long after the last one was claimed (or its player went out), while the bounty time is on */
 const BOUNTY_AGAIN = 10
+/** the room's players get their time played counted this often (seconds; the Minutes Played board) */
+const PLAY_EVERY = 10
 /** what everyone gets in the build zone: a stack of each, topped up while they are there */
 const KIT = ['grass_block', 'oak_planks', 'cobblestone', 'stone_bricks', 'oak_log', 'glass', 'sandstone', 'bricks', 'dirt']
 const KIT_STACK = 64
@@ -205,6 +214,10 @@ export class LavaMatch {
   private backAt = { x: 0, z: 0 }
   /** players watching the round (out of it, or waiting in the lobby): ghosts where they look from */
   private watchers = new Set<string>()
+  /** the players with a Boxity account (session id -> 'legion_<id>'), taken as they come: the leaderboards */
+  private accounts = new Map<string, string>()
+  /** seconds since the room's players last had their time played counted (PLAY_EVERY) */
+  private playClock = 0
 
   /** the room just opened: the lobby island (once), then the first arena */
   start() {
@@ -220,6 +233,8 @@ export class LavaMatch {
 
   /** a player came in: they wait on the lobby island (a round already going: until the next one, the build zone theirs) */
   joined(id: string) {
+    const account = this.host.accountOf(id)
+    if (account) this.accounts.set(id, account)
     const inv = this.host.inventory(id)
     if (inv) {
       inv.takeEverything()
@@ -257,6 +272,8 @@ export class LavaMatch {
   }
 
   left(id: string) {
+    endPlaytime(this.accounts.get(id))
+    this.accounts.delete(id)
     this.watchers.delete(id)
     this.down.delete(id)
     this.guard.delete(id)
@@ -413,6 +430,12 @@ export class LavaMatch {
   /** each simulation step */
   tick(dt: number) {
     const ls = this.ls
+    // (Minutes Played: everyone in the room, in the lobby, the round or watching it)
+    this.playClock += dt
+    if (this.playClock >= PLAY_EVERY) {
+      for (const account of this.accounts.values()) addPlaytime(account, this.playClock)
+      this.playClock = 0
+    }
     // the bots: none in the lobby (they come with a round), none once nobody is left
     const bots = this.host.bots().length
     this.host.syncBots(this.host.clients().length, this.phase === PHASE_LOBBY)
@@ -684,7 +707,10 @@ export class LavaMatch {
         winner = id
       }
     }
-    if (winner) this.give(winner, POINTS_WIN, 'Winner')
+    if (winner) {
+      this.give(winner, POINTS_WIN, 'Winner')
+      addScore(this.accounts.get(winner), BOARD_WINS, 1)
+    }
     const winnerName = winner ? this.host.nameOf(winner) : ''
     const winnerPts = winner ? this.points.get(winner) ?? 0 : 0
     for (const c of this.host.clients()) {
@@ -702,6 +728,8 @@ export class LavaMatch {
     this.ls.phase = PHASE_END
     this.ls.bounty = ''
     this.publish()
+    // (the leaderboards: the round's points and win now, not with the next report)
+    void flushBoards()
   }
 
   /** places of the players already out: kept as they went out */
@@ -865,6 +893,7 @@ export class LavaMatch {
 
   private give(id: string, n: number, why: string) {
     this.points.set(id, (this.points.get(id) ?? 0) + n)
+    addScore(this.accounts.get(id), BOARD_POINTS, n)
     this.send(id, 'lava_point', { n, why })
     this.publish()
   }
@@ -876,10 +905,11 @@ export class LavaMatch {
     ls.total = this.host.clients().length + this.host.bots().length
     // places of those already out (kept for the results)
     if (this.phase === PHASE_ROUND) for (const id of this.entrants.keys()) if (!this.alive.has(id) && !this.places.has(id)) this.places.set(id, this.alive.size + 1)
+    // (the user, 2026-12-15: everyone in the round, so a player 6th or lower still sees their own place;
+    // at most the room's 15 players, the bots only fill a round up to 6. Sent only when it changed.)
     const rows = [...this.entrants.entries()]
-      .map(([id, name]) => [name, this.points.get(id) ?? 0, this.alive.has(id) ? 1 : 0] as [string, number, number])
+      .map(([id, name]) => [name, this.points.get(id) ?? 0, this.alive.has(id) ? 1 : 0, id] as [string, number, number, string])
       .sort((a, b) => b[1] - a[1] || b[2] - a[2])
-      .slice(0, 5)
     const board = JSON.stringify(rows)
     if (board !== this.boardSent) {
       this.boardSent = board

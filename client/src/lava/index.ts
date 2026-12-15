@@ -1212,20 +1212,22 @@ export default class LavaMode {
     }
     if (ls.board !== this.boardText) {
       this.boardText = ls.board
-      let rows: [string, number, number][] = []
+      let rows: [string, number, number, string?][] = []
       try {
         rows = ls.board ? JSON.parse(ls.board) : []
       } catch {
         rows = []
       }
       // (the user, 2026-12-15: not everyone's points) the round's first two on gold and silver, then you, lit,
-      // at your own place (after a dotted line when places are skipped)
-      const p = this.room?.state?.players?.get(this.room.sessionId)
+      // at your own place, however far down (after a dotted line when places are skipped). You by your
+      // session id (a server from before it was sent: by your name)
+      const sid = this.room?.sessionId ?? ''
+      const p = this.room?.state?.players?.get(sid)
       const me = p ? (p.displayName || p.username || '').trim() || 'Player' : ''
       let html = ''
       for (let i = 0; i < rows.length; i++) {
-        const [name, pts, alive] = rows[i]
-        const mine = name === me
+        const [name, pts, alive, id] = rows[i]
+        const mine = id ? id === sid : name === me
         if (i >= BOARD_TOP && !mine) continue
         html += `<li class="${alive ? '' : 'out'}${mine ? ' me' : ''}${mine && i > BOARD_TOP ? ' gap' : ''}"><i class="ls-rank r${i + 1}">${i + 1}</i><span>${escapeHtml(name)}</span>${mine ? '<em class="ls-you">YOU</em>' : ''}<b>${pts}</b></li>`
       }

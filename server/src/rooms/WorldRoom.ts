@@ -23,6 +23,7 @@ import { claimDaily, dailyState, dayOfStreak, rewardOf } from '../sim/daily.ts'
 import { hostname } from 'node:os'
 import { ACTIVE_MS, AFK_MS, LAVA_MAX_ONLINE, LAVA_SEATS, isMember, mayTakeSeat, seatsOf, type Seats } from './seats.ts'
 import { roomStats, statsEnabled, type RoomStats } from '../api/stats.ts'
+import { flushBoards } from '../bloxity/leaderboard.ts'
 import { ChatLimiter, cleanChat, type ChatLine } from '../sim/chat.ts'
 import { packSign } from '../sim/signs.ts'
 import { TEAM_MAX, islandView, type IslandView, type IsleList } from '../sim/oneblock.ts'
@@ -1388,6 +1389,10 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         clients: () => this.clients,
         inventory: id => this.players.get(id)?.inv ?? this.bots?.inv(id) ?? null,
         nameOf: id => this.nameOf(id),
+        accountOf: id => {
+          const account = this.clients.find(k => k.sessionId === id)?.auth?.accountId
+          return account ? `legion_${account}` : null
+        },
         invChanged: id => {
           const pd = this.players.get(id)
           const c = this.clients.find(k => k.sessionId === id)
@@ -2136,6 +2141,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
 
   async onDispose() {
     roomStats.delete(this.roomId)
+    // (Lava Survival: the leaderboards' last amounts, before the pod goes)
+    if (this.lava) await flushBoards()
     await this.saveAll(true)
     if (this.persistent && this.store) {
       try {

@@ -12,6 +12,7 @@
  */
 import { getBloxityEnv, onBloxityEnvChanged } from './env'
 import { loadEmotes } from './avatar'
+import { LAVA_BOARDS } from '../../../server/src/sim/boards.ts'
 
 /** Game id this game is registered under on bloxity.io (same as the hosting id). */
 export const GAME_SLUG = 'lava-survival'
@@ -229,6 +230,13 @@ class Boxity {
 
     // features Boxity draws itself (emote picker)
     sdk.game.registerFeature('emotes')
+    // the leaderboards (points, wins, minutes played: server sim/boards.ts), declared here so Boxity shows its
+    // trophy button; only the game server submits scores (server bloxity/leaderboard.ts)
+    try {
+      sdk.leaderboard.define(LAVA_BOARDS)
+    } catch (e) {
+      console.warn('[bloxity] leaderboard define failed', e)
+    }
     // in the platform's page its logo and tools sit in the game's top left corner (style.css body.embedded)
     if (this.isEmbedded()) document.body.classList.add('embedded')
 

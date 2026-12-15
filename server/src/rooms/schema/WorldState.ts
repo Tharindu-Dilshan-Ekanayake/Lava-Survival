@@ -119,7 +119,8 @@ export const LavaState = schema(
     bounty: t.string(),
     hx: t.int32(),
     hz: t.int32(),
-    // the leaderboard: JSON [[name, points, alive 0/1], ...] best first (top 5), sent when it changes
+    // the round's board: JSON [[name, points, alive 0/1, session id], ...] best first, everyone who started
+    // the round (each browser shows the first two and its own place), sent when it changes
     board: t.string()
   },
   'LavaState'
