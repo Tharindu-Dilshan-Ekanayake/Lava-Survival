@@ -3,8 +3,7 @@ import type { Room } from '@colyseus/sdk'
 import type Control from '../control'
 import type { EffectName } from '../audio/effects'
 import { quality } from '../bloxity/quality'
-import { sideIcon } from './sideIcons'
-import { setAutumnLeaves } from '../particles'
+import { sideIcon, warmSideIcons } from './sideIcons'
 import { terrainUniforms } from '../voxel/material'
 import { SOLID } from '../../../server/src/sim/blocks.ts'
 import {
@@ -387,6 +386,8 @@ export type LavaHooks = {
   offerWatch(on: boolean): void
   /** the watcher's Back to Lobby (or nobody left to watch): a player still dead comes back in the lobby */
   leaveWatch(): void
+  /** the pause menu goes, if it is up (Spectate pressed over it: the mouse stays free for the watch panel) */
+  closeMenu(): void
   /** where another player is drawn now (the eye), or undefined: not in view */
   poseOf(id: string): { readonly x: number; readonly y: number; readonly z: number; readonly ry: number } | undefined
   /** the block at (x, y, z) (the watcher's camera keeps out of the ground) */
@@ -397,6 +398,9 @@ export default class LavaMode {
   constructor(scene: THREE.Scene, control: Control, hooks: LavaHooks) {
     this.control = control
     this.hooks = hooks
+    // the sidebar's pictures made now, while the game loads (made at the round's start, they were a
+    // 19 ms stall on a slow phone)
+    warmSideIcons()
 
     const sheetGeo = new THREE.PlaneGeometry(SHEET, SHEET)
     sheetGeo.rotateX(-Math.PI / 2)
@@ -478,6 +482,7 @@ export default class LavaMode {
         <div class="ll-title">A ROUND IS ON</div>
         <div class="ll-sub"></div>
         <div class="ll-row"><button class="ll-join button hidden">Join the round (J)</button><button class="ll-watch button">Spectate (V)</button></div>
+        <div class="ll-hint"></div>
       </div>`
     document.body.appendChild(this.root)
     this.lines = this.root.querySelector('.ls-lines')!
@@ -534,6 +539,10 @@ export default class LavaMode {
     this.lateJoin = this.late.querySelector('.ll-join')!
     this.lateJoin.addEventListener('click', () => this.joinLate())
     this.late.querySelector('.ll-watch')!.addEventListener('click', () => this.startWatch())
+    // (the user, 2026-12-15: the buttons would not take the mouse) on a computer the mouse turns the view, so
+    // the offer says how to click it: Esc frees the mouse (the pause menu, the offer still over it)
+    this.lateHint = this.late.querySelector('.ll-hint')!
+    document.addEventListener('pointerlockchange', () => this.hintLate())
     // keys: J joins, V watches (the offer up); arrows (and A / D) switch player while watching
     window.addEventListener('keydown', e => {
       if (!this.active || e.repeat || (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA)$/.test(e.target.tagName))) return
@@ -611,6 +620,7 @@ export default class LavaMode {
   /** in the lobby while a round is on: join it (in its first half) or watch it */
   private late: HTMLElement
   private lateSub: HTMLElement
+  private lateHint: HTMLElement
   private lateJoin: HTMLButtonElement
   private lateShown = false
   private lateCan = false
@@ -696,7 +706,8 @@ export default class LavaMode {
     room.onMessage('lava_point', (m: { n?: number; why?: string }) => {
       if (!m) return
       const why = String(m.why ?? '')
-      this.toast(`+${m.n ?? 1} ${why}`)
+      // (double points: the user, 2026-12-15, a kill then shows as two kills)
+      this.toast(why === 'Kill x2' ? `+${m.n ?? 2} Kill x2: counts as 2 kills` : `+${m.n ?? 1} ${why}`)
       // a kill clinks coins (higher for a double, higher still for a bounty), the hot zone chimes softly (a
       // little higher each point), the win has the round's end for its sound
       if (why === 'Hot zone') this.sound('xp', ((this.hotChimes++ % 4) - 1) * 150)
@@ -782,7 +793,6 @@ export default class LavaMode {
     this.active = on
     if (!on) {
       this.atArena = false
-      setAutumnLeaves(false)
     }
     this.root.classList.toggle('hidden', !on)
     document.body.classList.toggle('lava-mode', on)
@@ -819,8 +829,9 @@ export default class LavaMode {
     this.watchName.textContent = 'Finding players...'
     this.watchPanel.classList.remove('hidden')
     this.showLate(false, false, '')
-    // (the panel's buttons want the mouse)
+    // (the panel's buttons want the mouse; watching counts as a screen open, so no pause menu comes: main.ts)
     if (document.pointerLockElement) document.exitPointerLock()
+    this.hooks.closeMenu()
     this.room.send('lava_watch', { on: true })
   }
 
@@ -913,6 +924,15 @@ export default class LavaMode {
     if (!this.lateCan || !this.room) return
     this.room.send('lava_late', {})
     this.showLate(false, false, '')
+    // a click (or J) over the pause menu: the menu goes and the mouse goes back into the game
+    this.hooks.closeMenu()
+    if (!document.pointerLockElement && !document.body.classList.contains('mobile')) this.control.control.lock()
+  }
+
+  /** the offer's line on how to use it with the mouse (only while the game holds the mouse) */
+  private hintLate() {
+    const text = this.lateShown && document.pointerLockElement ? 'Keys J / V, or press Esc to click' : ''
+    if (this.lateHint.textContent !== text) this.lateHint.textContent = text
   }
 
   /** the lobby's offer while a round is on: up or not, whether joining is still allowed, its line */
@@ -928,6 +948,7 @@ export default class LavaMode {
       this.lateJoin.classList.toggle('hidden', !can)
     }
     if (text !== this.lateText) this.lateSub.textContent = this.lateText = text
+    this.hintLate()
   }
 
   update(delta: number) {
@@ -979,10 +1000,13 @@ export default class LavaMode {
     this.level = level
     // the island's size is the round's (by its players; an older server sends none: the largest)
     const arenaHalf = ls.half || ARENA_HALF
-    // the round's red zone: its stages worked out once a round (from the seed, its island and its lava)
+    // the round's red zone: its stages worked out once an island (from the seed, its island and its lava).
+    // The lobby already knows the next island (the server's prepare): worked out there, once its countdown
+    // runs, not at the round's start (about 40 ms on a slow phone, with everything else starting then)
     const seed = this.room?.state?.seed ?? 0
     const zk = this.zonesFrom
-    if (round && (zk.seed !== seed || zk.round !== ls.round || zk.cx !== ls.cx || zk.cz !== ls.cz || zk.half !== arenaHalf || zk.base !== ls.base || zk.top !== ls.top || zk.cap !== ls.cap)) {
+    const zonesNow = round || (ls.phase === PHASE_LOBBY && ls.clock >= 0 && ls.clock < ZONES_IN_LOBBY_AT)
+    if (zonesNow && (zk.seed !== seed || zk.cx !== ls.cx || zk.cz !== ls.cz || zk.half !== arenaHalf || zk.base !== ls.base || zk.top !== ls.top || zk.cap !== ls.cap)) {
       zk.seed = seed
       zk.round = ls.round
       zk.cx = ls.cx
@@ -1000,8 +1024,6 @@ export default class LavaMode {
     // where the player is
     const atArena = bodyAtArena || this.watching
     const seen = this.watching ? watchEye : b
-    // (the island's leaves break into autumn pieces: particles AUTUMN_*)
-    if (atArena !== this.atArena) setAutumnLeaves(atArena)
     this.atArena = atArena
     const live = round && atArena
     const zone = live ? zoneAt(t, this.zones, this.zoneNow) : null
@@ -1366,9 +1388,12 @@ export default class LavaMode {
   private showBanner(title: string, sub: string) {
     this.banner.querySelector('.lb-title')!.textContent = title
     this.banner.querySelector('.lb-sub')!.textContent = sub
-    this.banner.classList.remove('show')
-    void this.banner.offsetWidth
-    this.banner.classList.add('show')
+    // (no forced layout to start it again: reading offsetWidth here laid the page out at once, 45 ms on a
+    // slow phone at the round's start) a banner still up takes the new words and pops again two frames on
+    if (this.banner.classList.contains('show')) {
+      this.banner.classList.remove('show')
+      requestAnimationFrame(() => requestAnimationFrame(() => this.banner.classList.add('show')))
+    } else this.banner.classList.add('show')
     if (this.bannerTimer) clearTimeout(this.bannerTimer)
     this.bannerTimer = setTimeout(() => this.banner.classList.remove('show'), 3800)
   }
@@ -1399,6 +1424,8 @@ export default class LavaMode {
 
 /** the sidebar's rows at most: the lava, the time, who is alive, the next event, the zone */
 const SIDE_ROWS = 5
+/** the lobby works the next island's red zone out once its countdown is under this (s) */
+const ZONES_IN_LOBBY_AT = 17
 /** the board's places shown above your own (the user, 2026-12-15: the first two, then you) */
 const BOARD_TOP = 2
 interface SideRow {
@@ -1425,7 +1452,8 @@ const NEXT_SAY: Record<string, [string, string, string]> = {
   'Loot · PvP in': ['LOOT', 'Fighting starts in', 'Mine, craft and build: no fighting yet'],
   'Bounty in': ['', 'Bounty in', `The leader gets marked: kill them for +${POINTS_BOUNTY}`],
   Bounty: ['', 'Bounty ends in', `Kill the marked leader (red beam) for +${POINTS_BOUNTY}`],
-  'x2 points': ['', 'Double points', `Every kill is worth ${POINTS_KILL * 2} points now`],
+  'x2 points in': ['', 'Double points in', 'Then every kill counts as 2 kills'],
+  'x2 points': ['', 'Double points end in', `Every kill counts as 2 kills: +${POINTS_KILL * 2} points`],
   'Hot zone in': ['', 'Hot zone in', 'A gold square: stand in it for points'],
   'Hot zone': ['', 'Hot zone ends in', `+${POINTS_HOT} point every ${HOT_EVERY} s in the gold square`],
   'Final flood in': ['', 'Final flood in', 'Then the lava floods up fast: build high!']
@@ -1437,6 +1465,6 @@ const ZONE_SAY: Record<string, [string, string]> = {
   'Final zone': ['Final safe zone', 'Outside the zone hurts']
 }
 /** under POINTS: how points are won (the user asked what they are) */
-const POINTS_LEGEND = `Kill +${POINTS_KILL} · Bounty +${POINTS_BOUNTY} · Hot zone +${POINTS_HOT} · Win +${POINTS_WIN}`
+const POINTS_LEGEND = `Kill +${POINTS_KILL} (x2 in double points) · Bounty +${POINTS_BOUNTY} · Win +${POINTS_WIN}`
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)

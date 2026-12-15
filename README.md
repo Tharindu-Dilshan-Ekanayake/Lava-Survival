@@ -109,14 +109,19 @@ is only the pause menu now.
   the round's end: back to the lobby. Control does nothing while watching (`watching`), so the body stays
   where it is.
 - **Coming in while a round is on** (the user, 2026-12-14; `LATE_JOIN_UNTIL` in `server/src/sim/lava.ts`,
-  `late` in `lavaMatch.ts`): the lobby shows "A ROUND IS ON". In the round's first half (its time taken
-  to the final flood, 8:30: up to 4:15) it offers **Join the round (J)**, with the time left to join, and
+  `late` in `lavaMatch.ts`): the lobby shows "A ROUND IS ON". In the round's first half (7:30 of its
+  15 minutes) it offers **Join the round (J)**, with the time left to join, and
   **Spectate (V)**; a joiner lands on the island as one taken down comes back (inside the red zone, away
   from everyone, the starter kit, 3 s nobody can hit them). After that, Spectate only ("Half of it is
   over: watch it, then play the next one"). Nobody joins twice in a round (out is out). And a player who
   waited in the lobby is no longer moved to the lobby's start when the next lobby begins (`prepare`).
   The offer stands just over the hearts, hunger and armour at any size (it stood on the hearts on a short
   window), and the "Click to play" hint in the middle hides while it shows (it stood on its buttons).
+  Its buttons and the watch panel's take the mouse and a tap (the user, 2026-12-15: they would not;
+  `.lava-ui` lets clicks through to the game, these two panels do not). On a computer, while the game
+  holds the mouse, the offer says "Keys J / V, or press Esc to click": the pause menu comes and the offer
+  stays over it, and Join from there closes the menu and takes the mouse back. Watching counts as a screen
+  open (`ui.extraOpen` in `main.ts`): Spectate frees the mouse for the watch panel without the pause menu.
 - **The map: an island in a sea of lava** (the user, 2026-12-14; `GEN_LAVA`, `lavaIsland`,
   `shapeIsland` in `server/src/sim/worldgen.ts`). Lava Survival worlds are generation "version" 200
   (like One Block's void: it travels with the seed, so the server and every browser make the same land;
@@ -128,7 +133,7 @@ is only the pause menu now.
   small), at the first of 24 spots where its square is nearly all dry land and not steep. An island is the land as it was inside a rounded square whose coast
   wanders in by up to 4 blocks, sloping down to the lava over its last blocks (2 a block), with a
   scorched basalt rim and its ponds near the shore filled with sand; only trees well inside it stay
-  (every one an autumn tree: below), and
+  (every one an oak or a birch: below), and
   it has no buildings, villages or dig sites (its riches are the round's own). Walking off the edge is
   falling into the lava (the browser burns the player; the server burns down anyone deep in it or off the
   island). While everyone waits, the server makes the next island (36 chunks, 2 a step). What may be
@@ -136,13 +141,17 @@ is only the pause menu now.
   its highest ground (`islandPeak` in `server/src/sim/worldgen.ts`: the real land, the shore cut down;
   the rough height the island is chosen by stood 5-13 blocks over it on many islands, and had the whole
   island under the lava before the flood), 72% of the way there by the flood.
-- **Autumn** (the user, 2026-12-14: an Autumn biome, oaks with red leaves, maples orange, birches
-  yellow). Every tree on an island, the land's own and the ones planted each round, is an oak, a maple
-  or a birch (3 : 2 : 2 by where it stands, `autumnWood` in `worldgen.ts`; no cacti). The colours are
-  the browser's: on a Lava Survival world, over its lava sea only (the lobby stays green), oak leaves
-  are tinted red and birch leaves yellow (`AUTUMN_*` in `client/src/voxel/mesher.ts`, and the same for
-  their pieces when broken there, `particles/index.ts`); a maple's leaves are orange in their own
-  picture. Nothing else changes: the same blocks and drops, no extra draw calls.
+- **Green woods** (the user, 2026-12-15, with a picture of bright green woods; on 2026-12-14 the islands
+  had been an Autumn biome with red, orange and yellow leaves). Every tree on an island, the land's own
+  and the ones planted each round, is an oak or a birch (5 : 2 by where it stands, `islandWood` in
+  `worldgen.ts`; no maples, whose own picture is orange; no cacti). The colours are the browser's: in a
+  Lava Survival world (the lobby and the islands) grass and leaves are bright, clear greens whatever the
+  climate (`LAVA_*` in `client/src/voxel/mesher.ts`; the climate's dry and olive tints made some islands
+  look brown), with a little variation by moisture. Held, dropped and broken grass and leaves, the item
+  icons and the minimap use the same greens (`TINT_RGB` in `hand`, `droppedBlocks`, `particles`;
+  `TINTS` in `voxel/atlas.ts`). The grass top and leaf pictures have a crisper pixel speckle, and the
+  grass side's green fringe is brighter (`voxel/textures.ts`). Nothing else changes: the same blocks and
+  drops, no extra draw calls.
 - **Lobby** (the user, 2026-12-14: beautiful, in a classic blocky look): a round grass island floating
   under the clouds (y 96), the same all match, built once when the room opens
   (`server/src/rooms/lavaLobby.ts`, about 17,000 block edits, all ordinary blocks; nothing above y 112,
@@ -169,9 +178,9 @@ is only the pause menu now.
   when it changes (5 times a second at most). In words anyone gets (the user, 2026-12-14: clear to
   everyone): "Lava rises in", then "Lava below: 12 blocks" (how far under you, flashing with "Too close:
   build up!" at 3 or less, "Lava height" when you are not on the island), "Round time", "Players alive",
-  "Fighting starts in", "Bounty in", "Double points", "Hot zone in", "Final flood in", "Red zone closes
+  "Fighting starts in", "Bounty ends in", "Double points end in", "Final flood in", "Red zone closes
   in". The lobby puts a small line under its rows saying what they mean, and under POINTS how points
-  are won (Kill +1, Bounty +3, Hot zone +1, Win +5). In a round only a warning keeps its small line
+  are won (Kill +1 (x2 in double points), Bounty +3, Win +5). In a round only a warning keeps its small line
   ("Too close: build up!", "Jump out and build up, now!"; `NEXT_SAY`, `ZONE_SAY`; it never widens the
   sidebar). Smaller since the user asked, 2026-12-15:
   - the board shows the round's first two, then you at your own place with a YOU tag (`BOARD_TOP`; a
@@ -218,9 +227,9 @@ is only the pause menu now.
   PvP. The riches go in at once as the round starts (one go of under 200 ms, hidden by everyone's move
   to the island; nobody is there yet).
   - **Trees**: every tool needs sticks and planks, and some islands are short of wood (deserts,
-    glaciers). An island with fewer than 270 logs gets trees planted until it has them (autumn trees:
-    oaks, maples and birches, as the island's own; at most 72, on soil over the lava at 1:00, apart,
-    leaves only into air).
+    glaciers). An island with fewer than 270 logs gets trees planted until it has them (oaks and
+    birches, as the island's own; at most 72, on soil over the lava at 1:30, the middle of the loot
+    time, apart, leaves only into air).
   - **Loot chests**: 15 (one for each player of a full room) on open flat ground, 16 blocks apart, facing the middle.
     What they hold is rolled when the arena is made (`chests/lava_arena` in `content/data/loot.ts`):
     about 5 stacks each, food in 94% of them (bread, meat, apples), sticks or planks in 75%, a sword or
@@ -228,18 +237,19 @@ is only the pause menu now.
     Chests are not saved in Lava Survival (no land is) and their contents go with the arena.
 - **Lava**: not blocks but a level (`lavaLevelAt`), drawn as one shader sheet (2 triangles, 352 x 352
   blocks, moved with the player so it always reaches past the farthest view: the lava sea runs to the
-  horizon). It waits 25 s just under sea level, climbs to just over the highest ground by 8:30, then
-  the **final flood** rises a block every 1.6 s to the cap.
+  horizon). It waits 25 s just under sea level, climbs (72% of the way to just over the highest ground)
+  until 11:00, then the **final flood** rises evenly to the cap by 15:00 (`ROUND_SECONDS`), so nobody is
+  left over it by then; the round ends 25 s after it reached the cap at the latest.
   Feet under it burn (client `Control.lavaSheet`); the server burns down anyone left deep in it.
-- **Look**: the classic blocky-sandbox colours. The land: soft olive greens for grass and leaves
-  (`voxel/mesher.ts` tints), a periwinkle sky over a pale haze the land fades into (`sky/index.ts`; a
+- **Look**: the classic blocky-sandbox colours. The land: bright, clear greens for grass and leaves
+  (Green woods, above), a periwinkle sky over a pale haze the land fades into (`sky/index.ts`; a
   match is always late morning). The screens: a stone grey logo, a yellow line under it, white words with
   a dark grey drop shadow on dark glass, gold and red numbers on the sidebar (a scoreboard), white
   banners, grey stone buttons that go lighter with a white frame under the pointer (the Lava Survival
   block at the end of `style.css`). No daily gift popup in a match (a round empties the inventory).
 - **Loot time and Quick Craft**: a round starts with a wooden sword, a wooden pickaxe (in hand) and 5
   bread for everyone (hunger falls through a round, and health only comes back on a full stomach), and
-  until PvP at **2:00** (the user, 2026-12-14; `PVP_AT`; the sidebar: "Loot · PvP in") it is mining and looting.
+  until PvP at **3:00** (the user, 2026-12-15: 3 minutes to loot; `PVP_AT`; the sidebar: "Loot · PvP in") it is mining and looting.
   The inventory's **Quick Craft** row makes a crafting table, or the best pickaxe, axe or sword the
   inventory pays for (diamond, iron, stone, wooden), in one tap and without a table: logs turn into
   planks and planks into sticks on the way. The costs are the usual recipes; a button that can't
@@ -248,33 +258,52 @@ is only the pause menu now.
 - **Death drops**: whoever dies drops everything they carried where they fell (tools, armour, what they
   mined and collected; half their experience as orbs), for anyone to pick up (`GameSession.playerDied`,
   the same as Survival: the room's `dead` message does it before the match takes the player out).
-- **Timeline**: PvP at 2:00 and the red zone comes up, bounty 3:30 (the leader is marked with a beam, +3
-  for the kill), double points 5:00 (45 s), hot zone 6:00 (+1 every 3 s inside the gold square), final
-  zone by 8:20, final flood 8:30. Kill = 1 point, win = +5. Last player standing wins.
+- **Timeline** (the user, 2026-12-15: a 15 minute round; `server/src/sim/lava.ts`):
+
+  | time | what |
+  |---|---|
+  | 0:00-3:00 | loot (the lava starts climbing at 0:25) |
+  | 3:00-6:00 | PvP opens with a **bounty**: the leader is marked with a beam, +3 for the kill; 10 s after one is claimed (or its player is out) the new leader is marked (`BOUNTY_AGAIN` in `lavaMatch.ts`) |
+  | 6:00-9:00 | **double points**: a kill counts as two kills, +2 points and 2 on the round's kill count ("+2 Kill x2: counts as 2 kills") |
+  | 9:00-10:45 | the **red zone** comes up and closes in slowly, stage after stage (below) |
+  | 11:00-15:00 | the **final flood**, up to the cap by 15:00 |
+
+  Kill = 1 point, win = +5. Last player standing wins. The hot zone is not in this plan: `HOT_AT` never
+  comes (its code, picture and sound stay; it was 6:00-7:00 in the 8:30 round before).
 - **The red zone** (the user, 2026-12-14; `ZONE_STAGES`, `zonesFor`, `zoneAt` in `server/src/sim/lava.ts`):
-  none while everyone loots and mines (the lava sea is the map's edge then). It is a **circle** (the
-  user, the same day: not a square, and not in the middle at once but from the edge inward).
-  At 2:00 it comes up a little inside the island's coast (radius 42 on the 96 island: the coast and the
-  island's rounded corners are red), then closes in stages, each into a smaller circle inside the last,
-  with a pause between. The circles go to the **high ground** (the user, the same day: the island's
+  none while everyone loots and mines (the lava sea is the map's edge then), and since 2026-12-15 none
+  until double points end. It is a **circle** (the user, 2026-12-14: not a square, and not in the middle
+  at once but from the edge inward). At 9:00 it comes up a little inside the island's coast (radius 42 on
+  the 96 island: the coast and the island's rounded corners are red), then closes in stages, each into a
+  smaller circle inside the last, one after another with no pause (the user, 2026-12-15: slowly, about
+  2 minutes). The circles go to the **high ground** (the user, the same day: the island's
   middle is low, and the lava had it, and the final circle with it, long before the flood):
   the final circle first, where the most of its land is still over the lava when the flood comes (then
   the highest ground, then the nearest the middle), then each stage before it round the next one, where
   the most of its land is over the lava when the next stage starts closing. Worked out from the seed and
-  the round's island and lava, the same on the server and in every browser (about 6 ms a round). On 40
-  test rounds every circle had dry land when it closed, the final one on 37 (the other 3: flat islands,
-  their highest ground +8 to +11, all under before 8:20; before this, the final circle was under the lava
-  when it closed on 13 of 15).
+  the round's island and lava, the same on the server and in every browser (about 6 ms a round, done in
+  the lobby's last 17 s so the round's start has nothing to work out). On 40 test rounds of the 8:30
+  round (with the old, smaller circles) every circle had dry land when it closed, the final one on 37 (the other 3: flat islands, their
+  highest ground +8 to +11; before this, the final circle was under the lava when it closed on 13 of 15).
+  The lava climbs the same share of the way by the flood in the 15 minute round, so the circles are
+  chosen the same way.
 
   | stage | closes | safe circle (radius) |
   |---|---|---|
-  | up | 2:00 | 42 (the island's half side 48, less 6) |
-  | 1 | 3:00-4:00 | 30 |
-  | 2 | 4:30-5:30 | 19 |
-  | 3 | 6:30-7:20 | 11 (the hot zone's square is inside this one) |
-  | final | 7:40-8:20 | 5 (about 10 across) |
+  | up | 9:00 | 42 (the island's half side 48, less 6) |
+  | 1 | 9:05-9:35 | 36 |
+  | 2 | 9:35-10:05 | 28 |
+  | 3 | 10:05-10:30 | 20 |
+  | final | 10:30-10:45 | 12 (about 24 across) |
 
-  Each closing has its banner ("RED ZONE CLOSING!", "FINAL ZONE!", a reed horn); the sidebar says when
+  The circles were made bigger (the user, 2026-12-15: "a bigger safe zone"; they were 30, 19, 11 and 5,
+  the final one about 10 across, too small for 15 players). The final circle has 448 blocks, 5.6 times
+  the old one: over 42 test islands a median of 70 of them were still over the lava when the flood came
+  (12 flat, low islands had none: there everyone stands on what they built). The final circle is looked
+  for at every other block edge (a quarter of the work), so working the circles out still takes about
+  6 ms a round.
+
+  Each closing has its banner ("RED ZONE CLOSING!", "FINAL ZONE!", and their sound below); the sidebar says when
   the zone closes next or how long it is closing, and "OUTSIDE THE ZONE!" flashing while outside it.
   Outside it hurts, 2 a second; the server burns down anyone 6 blocks past it for 2 s.
   The **next safe zone** shows as a light fence round it at the player's own height (not a wall: two
@@ -313,8 +342,10 @@ is only the pause menu now.
   each of the lobby's last 5 seconds, rising; the round starts on a big drum under a brass call. Each
   banner has its sound (`BANNER_SOUNDS` in `client/src/lava/index.ts`): the lava rising (a rumble,
   thick bubbles bursting and spattering, the crust crackling), PvP (the war horn), bounty (two strikes
-  of a bell, lower for the marked player), double points, hot zone, the red zone closing (a two-tone reed
-  horn), the final flood (an earth boom and a wave of molten rock rolling in). A point clinks two coins
+  of a bell, lower for the marked player), double points, hot zone, the red zone closing (the user,
+  2026-12-15: the old two-tone horn sounded like a siren; now a wall of heat coming: two heartbeats on a
+  big low drum under a dark swelling chord, its filter opening as it grows, and a rush of air rising with
+  it; lower for the final zone), the final flood (an earth boom and a wave of molten rock rolling in). A point clinks two coins
   (higher for x2 and a bounty), the hot zone chimes, being out is a plop into lava and a sizzle over a
   falling note, the round ends on a tam-tam, or a fanfare for the winner. And the lava boils under the
   player: a seamless 4 s bed of rumble and small bubbles, a big bubble bursting on it now and then at
@@ -466,7 +497,11 @@ is only the pause menu now.
   table; click to lay it into the grid, shift-click for as many as fit. Smelting recipes show as
   furnace hints. In multiplayer the server checks every fill like any other click.
 - **Chests**: 8 planks make a chest (27 slots). Right-click to open it; shift-click moves
-  items between the chest and the inventory. Two chests placed side by side (same facing)
+  items between the chest and the inventory. **Take all** (the user, 2026-12-15), by the chest's name,
+  moves everything that fits into the inventory: a shift-click on each slot that holds something, each
+  checked by the server like any click (`ContainerScreen.takeAll`; chests and barrels only). On a phone
+  the button is bigger and keeps clear of the close button, and the chest's grid is as small as the
+  inventory's (it had kept 56 px columns round 40 px slots). Two chests placed side by side (same facing)
   join into a **double chest** (54 slots, one wide box); breaking one half drops only its
   items and turns the other back into a single chest. Breaking a chest (or a creeper) drops
   it and everything in it. In multiplayer every player sees the same contents, live, and the
@@ -1469,8 +1504,20 @@ island out of what comes.
   - **Names.** Every player's name floats over their head. All names are drawn in one draw call: an
     atlas, plus an instanced quad per player that faces the camera. The names fade out from 36 to
     48 blocks.
-  - **Avatars.** The nearest players wear their whole Boxity avatar: 10 on HIGH, 6 on MEDIUM, 3 on
-    LOW. A phone below 48 fps shows stand-ins (with names) until it is back at 57 fps or more.
+  - **Avatars.** The nearest real players wear their whole Boxity avatar: 10 on HIGH, 6 on MEDIUM, 3
+    on LOW (the user, 2026-12-15: players must see each other in their real avatars, smoothly). Real
+    players come first and bots are never dressed (they have no look of their own: a bot would take a
+    real player's place and never finish dressing). On LOW only a phone that stays under 45 fps for
+    4 s takes them off (stand-ins with names), for 10 s at least and until it is back at 55 fps; it
+    sheds one a second, not all at once, and not at all in the 10 s after a teleport such as the
+    round's start (`quality.settle`; before, one slow second at the round's start took every avatar off
+    for 30 s). Up to 14 players are kept track of on LOW (was 10).
+  - **Round start** (2026-12-15): the sidebar's icons are painted once at the start (`warmSideIcons`),
+    the red zone's circles are worked out in the lobby, the banner restarts its animation without
+    laying the page out, and third person and the fps check read the window's size only when it changes
+    (each of these was 20-45 ms in the round's first frames). On a phone slowed 4x (LOW) the worst frame
+    at the round's start went from 200 ms to 116 ms (the island's meshes going to the graphics card),
+    and real players stay dressed through it.
     Without the platform SDK (not loaded yet, or blocked) a dressed avatar is still built from
     `player.glb`, in the player's plain skin from the CDN; it is dressed properly once the SDK is
     there. If `player.glb` does not load, it is tried again every 15 s.

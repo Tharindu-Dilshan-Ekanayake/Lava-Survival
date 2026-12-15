@@ -256,7 +256,8 @@ export default class UI {
       title: n => (world.chest && this.terrain.getBlock(...(world.chest.key.split(',').map(Number) as [number, number, number])) === B.barrel ? 'Barrel' : n > CHEST_SIZE ? 'Large Chest' : 'Chest'),
       space: 'chest',
       size: CHEST_SIZE * 2,
-      slots: () => world.chest?.slots ?? null
+      slots: () => world.chest?.slots ?? null,
+      takeAll: true
     })
     this.alembicScreen = new AlembicScreen(control.inventory, ops, () => world.chest?.slots ?? null)
     // content phase 11: a launcher / dropper / crafter (3 x 3), a funnel or a funnel cart (5)
@@ -2037,6 +2038,8 @@ export default class UI {
     this.spawn = { x, y, z }
     this.control.respawn(x, y, z)
     this.world.spawnedAt(x, z)
+    // (the land there is being made: its first seconds' frame rate does not take the avatars away)
+    quality.settle()
     // in the lobby, facing west: over the fountain and the pond to the game's name (server/src/rooms/lavaLobby.ts)
     if (to === 'lobby') this.control.face(Math.PI / 2, 0.1)
     this.crossHair.classList.remove('hidden')

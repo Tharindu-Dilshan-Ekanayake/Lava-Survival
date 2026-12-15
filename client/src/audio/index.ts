@@ -104,7 +104,7 @@ const EFFECT_VOLUME: Record<EffectName, number> = {
   lava_start: 0.27,
   lava_rise: 0.28,
   lava_bounty: 0.24,
-  lava_warn: 0.16,
+  lava_warn: 0.45,
   lava_flood: 0.36,
   lava_point: 0.2,
   lava_out: 0.3,

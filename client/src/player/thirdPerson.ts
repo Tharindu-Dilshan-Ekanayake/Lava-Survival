@@ -57,6 +57,17 @@ export type SelfState = {
   alive: boolean
 }
 
+/**
+ * the window's size, read when it changes: reading innerWidth every frame made the browser lay the page
+ * out at once whenever the page had changed (40 ms on a slow phone as a round began)
+ */
+let viewW = innerWidth
+let viewH = innerHeight
+addEventListener('resize', () => {
+  viewW = innerWidth
+  viewH = innerHeight
+})
+
 const dir = new THREE.Vector3()
 const pivot = new THREE.Vector3()
 const back = new THREE.Vector3()
@@ -191,8 +202,8 @@ export default class ThirdPerson {
       }
     }
     aim.copy(e).addScaledVector(dir, t).project(cam)
-    const x = Math.round(aim.x * innerWidth * 0.5)
-    const y = Math.round(-aim.y * innerHeight * 0.5)
+    const x = Math.round(aim.x * viewW * 0.5)
+    const y = Math.round(-aim.y * viewH * 0.5)
     if (x !== this.crossX || y !== this.crossY) {
       this.crossX = x
       this.crossY = y

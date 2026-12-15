@@ -154,6 +154,9 @@ const lava = new LavaMode(scene, control, {
   leaveWatch: () => {
     if (ui.playing && control.survival.dead) ui.hud.respawnNow()
   },
+  closeMenu: () => {
+    if (ui.playing && ui.menuOpen) ui.onPlay()
+  },
   poseOf: id => network.remotePlayers.poseOf(id),
   blockAt: (x, y, z) => terrain.getBlock(x, y, z)
 })
@@ -268,7 +271,8 @@ dailyUI.onToggle = open => {
   boxity.screen(open ? 'panel' : 'menu')
   if (!isMobile) open ? control.control.unlock() : ui.playing && control.control.lock()
 }
-ui.extraOpen = () => dailyUI.isOpen
+// (watching a round: the mouse is the watch panel's, and letting go of it opens no pause menu)
+ui.extraOpen = () => dailyUI.isOpen || lava.watching
 /** the server's word on an account's daily reward (multiplayer); null: guest / single player (the device's record) */
 let dailyServer: import('./network').DailyMessage | null = null
 let dailyOffered = false

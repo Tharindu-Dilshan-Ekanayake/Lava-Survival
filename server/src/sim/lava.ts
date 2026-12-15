@@ -7,11 +7,12 @@
  * building); the round starts and they are sent to an island in a sea of lava (96 x 96, whoever plays)
  * with empty hands. They punch trees, mine the ore rocks and shallow veins put in for the round (iron,
  * gold, diamonds, dropped as metal ready to craft: rooms/lavaOres.ts), gear up and build up while the
- * lava climbs from sea level. Fighting opens after 2 minutes of looting (PVP_AT) and the red
- * zone comes up, a circle a little inside the island's edge, closing in stage by stage onto the island's
- * high ground (zonesFor); the events come one after another (bounty, double points, hot zone) and at last the final
- * flood, which rises until nobody is left. Whoever dies drops all they carry. The last player standing
- * wins; everyone goes back to the lobby for the next round.
+ * lava climbs from sea level. The round is 15 minutes (the user, 2026-12-15): 3 minutes of looting, then
+ * fighting opens with 3 minutes of bounty (PVP_AT), then 3 minutes of double points, then the red zone
+ * comes up, a circle a little inside the island's edge, and closes in slowly over about 2 minutes onto
+ * the island's high ground (zonesFor), and at last the final flood rises until the round's 15 minutes
+ * are up (ROUND_SECONDS: nobody is left over it by then). Whoever dies drops all they carry. The last
+ * player standing wins; everyone goes back to the lobby for the next round.
  *
  * Each round is played somewhere new in the same seeded world (arenaFor: round n, an island far east of
  * the last one: sim/worldgen.ts lavaIsland), so no terrain has to be reset or sent: the browser
@@ -42,25 +43,36 @@ export const MIN_PLAYERS = 2
 /** results on screen before everyone goes up to the next lobby */
 export const END_SECONDS = 9
 
-/** seconds into the round */
+/*
+ * seconds into the round. The round's plan (the user, 2026-12-15: a 15 minute round):
+ *   0:00  loot (the lava starts to climb at LAVA_START)
+ *   3:00  fighting opens, with a bounty on the leader for 3 minutes (a new one after each is claimed)
+ *   6:00  double points for 3 minutes: a kill counts as two kills
+ *   9:00  the red zone comes up and closes in slowly, about 2 minutes (ZONE_STAGES)
+ *  11:00  the final flood, up to the cap by 15:00
+ * (the hot zone is not in it: HOT_AT never comes; it was 6:00 to 7:00 in the 8:30 round before)
+ */
 export const LAVA_START = 25
-/** fighting opens (the user, 2026-12-14: 2 minutes to loot) */
-export const PVP_AT = 120
-export const BOUNTY_AT = 210
-export const BOUNTY_END = 300
-export const DOUBLE_AT = 300
-export const DOUBLE_END = 345
-export const HOT_AT = 360
-export const HOT_END = 420
-export const FLOOD_AT = 510
+/** fighting opens (the user, 2026-12-15: 3 minutes to loot) */
+export const PVP_AT = 180
+/** the bounty: from when fighting opens, 3 minutes */
+export const BOUNTY_AT = PVP_AT
+export const BOUNTY_END = BOUNTY_AT + 180
+/** double points (the user, 2026-12-15: 3 minutes, and a kill in it counts as two kills) */
+export const DOUBLE_AT = BOUNTY_END
+export const DOUBLE_END = DOUBLE_AT + 180
+/** the hot zone: off (not in the user's round plan of 2026-12-15) */
+export const HOT_AT = Infinity
+export const HOT_END = Infinity
+export const FLOOD_AT = 660
+/** the round's whole time: the flood is at the cap by then (the user, 2026-12-15: 15 minutes) */
+export const ROUND_SECONDS = 900
 /**
  * (the user, 2026-12-14) someone who comes in while a round is on may still join it (on the island, with
- * the starter kit) until half of it is over: the round's time is taken to the final flood (8:30), so up
- * to 4:15; later they may only watch it (and play the next one). They may always watch instead.
+ * the starter kit) until half of it is over (7:30 of the 15 minutes); later they may only watch it (and
+ * play the next one). They may always watch instead.
  */
-export const LATE_JOIN_UNTIL = FLOOD_AT / 2
-/** after the flood starts: one block every this many seconds */
-const FLOOD_STEP = 1.6
+export const LATE_JOIN_UNTIL = ROUND_SECONDS / 2
 /** share of the climb (base to top) done by the time the flood starts */
 const CLIMB_BEFORE_FLOOD = 0.72
 
@@ -84,7 +96,7 @@ export type Arena = { cx: number; cz: number; half: number; base: number; top: n
 /**
  * The lava's height (y of its surface, fractional) `t` seconds into the round. It waits LAVA_START
  * seconds, climbs (slowly, then a little faster) most of the way to `top` by FLOOD_AT, then floods
- * a block every FLOOD_STEP seconds up to `cap`.
+ * up evenly to `cap` by the round's end (ROUND_SECONDS).
  */
 export const lavaLevelAt = (t: number, base: number, top: number, cap: number) => {
   if (t <= LAVA_START) return base
@@ -94,7 +106,7 @@ export const lavaLevelAt = (t: number, base: number, top: number, cap: number) =
     return base + span * CLIMB_BEFORE_FLOOD * Math.pow(f, 1.12)
   }
   const at = base + span * CLIMB_BEFORE_FLOOD
-  return Math.min(cap, at + (t - FLOOD_AT) / FLOOD_STEP)
+  return Math.min(cap, at + ((Math.max(at, cap) - at) * (t - FLOOD_AT)) / (ROUND_SECONDS - FLOOD_AT))
 }
 
 export const pvpOn = (t: number) => t >= PVP_AT
@@ -107,34 +119,20 @@ export const floodOn = (t: number) => t >= FLOOD_AT
 export const timelineLine = (t: number): { label: string; left: number } | null => {
   if (t < PVP_AT) return { label: 'Loot · PvP in', left: PVP_AT - t }
   if (t < BOUNTY_AT) return { label: 'Bounty in', left: BOUNTY_AT - t }
-  if (t < DOUBLE_AT) return { label: 'Bounty', left: BOUNTY_END - t }
+  if (t < BOUNTY_END) return { label: 'Bounty', left: BOUNTY_END - t }
+  if (t < DOUBLE_AT) return { label: 'x2 points in', left: DOUBLE_AT - t }
   if (t < DOUBLE_END) return { label: 'x2 points', left: DOUBLE_END - t }
-  if (t < HOT_AT) return { label: 'Hot zone in', left: HOT_AT - t }
-  if (t < HOT_END) return { label: 'Hot zone', left: HOT_END - t }
   if (t < FLOOD_AT) return { label: 'Final flood in', left: FLOOD_AT - t }
   return null
 }
-
-/** the moments that get a banner, in order (the server announces each once; the red zone's are ZONE_STAGES' starts) */
-export const ANNOUNCEMENTS: { at: number; title: string; sub: string }[] = [
-  { at: LAVA_START, title: 'THE LAVA IS RISING!', sub: 'Gather blocks and build up' },
-  { at: PVP_AT, title: 'PVP IS NOW ENABLED!', sub: 'The red zone is up: the white wall shows the next safe zone' },
-  { at: 180, title: 'RED ZONE CLOSING!', sub: 'Get inside the safe zone' },
-  { at: BOUNTY_AT, title: 'BOUNTY!', sub: 'The leader is marked: take them down for +3' },
-  { at: 270, title: 'RED ZONE CLOSING!', sub: 'Get inside the safe zone' },
-  { at: DOUBLE_AT, title: 'DOUBLE POINTS!', sub: 'Kills are worth 2x for 45 seconds' },
-  { at: HOT_AT, title: 'HOT ZONE!', sub: 'Stand in the gold square to earn points' },
-  { at: 390, title: 'RED ZONE CLOSING!', sub: 'Get inside the safe zone' },
-  { at: 460, title: 'FINAL ZONE!', sub: 'The last safe spot: hold it' },
-  { at: FLOOD_AT, title: 'FINAL FLOOD!', sub: 'Build up and survive!' }
-]
 
 // ------------------------------------------------------------------ the red zone
 
 /*
  * The red zone (the user, 2026-12-14): none while everyone loots and mines (the lava sea is the map's
- * edge then). Then (the user, the same day: a circle, not a square; not in the middle at once but from
- * the island's edge, closing toward the middle step by step): when fighting opens it is a circle a little
+ * edge then; since 2026-12-15 none until double points end, 9:00). Then (the user, 2026-12-14: a circle,
+ * not a square; not in the middle at once but from the island's edge, closing toward the middle step by
+ * step): when it comes up it is a circle a little
  * inside the island's coast (the coast and the island's corners red), then it closes in stages, each into
  * a smaller circle inside the last, with a pause between, down to a small final circle before the flood.
  * Where the circles go (the user, the same day: the island's middle is low, and the lava had it, and the
@@ -144,19 +142,36 @@ export const ANNOUNCEMENTS: { at: number; title: string; sub: string }[] = [
  * Outside it hurts (the browser: 2 a second; the server burns down anyone far outside).
  */
 
-/** the zone comes up round the island's edge as fighting opens */
-export const ZONE_AT = PVP_AT
+/**
+ * the zone comes up round the island's edge when double points end, and closes in slowly, stage after
+ * stage with no pause, to the final circle about 2 minutes later (the user, 2026-12-15)
+ */
+export const ZONE_AT = DOUBLE_END
 /** each stage: closing from `from` to `to` seconds into a safe circle of radius `share` of the island's half side */
 export const ZONE_STAGES: readonly { from: number; to: number; share: number }[] = [
-  { from: 180, to: 240, share: 0.62 },
-  { from: 270, to: 330, share: 0.4 },
-  { from: 390, to: 440, share: 0.22 },
-  { from: 460, to: 500, share: 0 }
+  // (the user, 2026-12-15: a bigger safe zone; radii 36, 28, 20, 12 on the 96 island: they were 30, 19, 11, 5)
+  { from: ZONE_AT + 5, to: ZONE_AT + 35, share: 0.75 },
+  { from: ZONE_AT + 35, to: ZONE_AT + 65, share: 0.58 },
+  { from: ZONE_AT + 65, to: ZONE_AT + 90, share: 0.42 },
+  { from: ZONE_AT + 90, to: ZONE_AT + 105, share: 0.25 }
+]
+/** the red zone's last circle is reached */
+const FINAL_ZONE_AT = ZONE_AT + 105
+
+/** the moments that get a banner, in order (the server announces each once; the red zone's: when it comes up and when it reaches its last circle) */
+export const ANNOUNCEMENTS: { at: number; title: string; sub: string }[] = [
+  { at: LAVA_START, title: 'THE LAVA IS RISING!', sub: 'Gather blocks and build up' },
+  // (the bounty starts with the fighting: rooms/lavaMatch.ts marks the leader on this one)
+  { at: PVP_AT, title: 'PVP IS NOW ENABLED!', sub: `Bounty for 3 minutes: the leader is marked, take them down for +${POINTS_BOUNTY}` },
+  { at: DOUBLE_AT, title: 'DOUBLE POINTS!', sub: 'For 3 minutes every kill counts as 2 kills' },
+  { at: ZONE_AT, title: 'RED ZONE CLOSING!', sub: 'It closes in slowly: stay inside the white wall' },
+  { at: FINAL_ZONE_AT, title: 'FINAL ZONE!', sub: 'The last safe spot: hold it' },
+  { at: FLOOD_AT, title: 'FINAL FLOOD!', sub: 'The lava floods up: build high and survive!' }
 ]
 /** the first circle stands this far inside the island's half side (on the 96 island: radius 42) */
 export const ZONE_EDGE_IN = 6
-/** the final circle's radius (about 10 blocks across) */
-export const ZONE_MIN = 5
+/** the final circle's smallest radius (12: about 24 blocks across; the user, 2026-12-15: a bigger safe zone; it was 5) */
+export const ZONE_MIN = 12
 
 /** a zone: a circle, its middle (x, z: block edges) and radius */
 export type Zone = { x: number; z: number; r: number }
@@ -229,8 +244,11 @@ export const zonesFor = (seed: number, a: { cx: number; cz: number; half: number
     let bestDry = -1
     let bestHi = -1
     let bestMid = Infinity
-    for (let cz = za; cz <= zb; cz++)
-      for (let cx = xa; cx <= xb; cx++) {
+    // (the final circle, looked for all over the first one: every other block edge, a quarter of the work; a
+    // block either way is little to a circle 24 across. The others look only round the next one: every edge)
+    const step = !next && r >= 10 ? 2 : 1
+    for (let cz = za; cz <= zb; cz += step)
+      for (let cx = xa; cx <= xb; cx += step) {
         const mid = (cx - a.cx) ** 2 + (cz - a.cz) ** 2
         if (mid > reach * reach || (next && (cx - next.x) ** 2 + (cz - next.z) ** 2 > round * round)) continue
         measure(cx, cz, disc, level)

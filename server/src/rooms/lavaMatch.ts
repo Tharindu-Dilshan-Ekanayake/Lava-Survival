@@ -117,6 +117,8 @@ const ISLAND_SLACK = 12
 const CAP_GRACE = 25
 /** the build zone is cleared this far into a round (everyone has left the lobby by then) */
 const ZONE_CLEAR_AT = 4
+/** a new bounty this long after the last one was claimed (or its player went out), while the bounty time is on */
+const BOUNTY_AGAIN = 10
 /** what everyone gets in the build zone: a stack of each, topped up while they are there */
 const KIT = ['grass_block', 'oak_planks', 'cobblestone', 'stone_bricks', 'oak_log', 'glass', 'sandstone', 'bricks', 'dirt']
 const KIT_STACK = 64
@@ -178,6 +180,8 @@ export class LavaMatch {
   private entrants = new Map<string, string>()
   private points = new Map<string, number>()
   private kills = new Map<string, number>()
+  /** seconds with no bounty while the bounty time is on (BOUNTY_AGAIN) */
+  private bountyWait = 0
   /** next announcement (index into ANNOUNCEMENTS) */
   private nextNote = 0
   private hotTimer = 0
@@ -294,15 +298,17 @@ export class LavaMatch {
     let by = ''
     if (killer && killer !== id && this.alive.has(killer)) {
       by = this.host.nameOf(killer)
-      let n = POINTS_KILL * (doubleOn(this.t) ? 2 : 1)
-      let why = doubleOn(this.t) ? 'Kill x2' : 'Kill'
+      // (double points: the user, 2026-12-15, a kill then counts as two kills, its points and the kill count)
+      const times = doubleOn(this.t) ? 2 : 1
+      let n = POINTS_KILL * times
+      let why = times === 2 ? 'Kill x2' : 'Kill'
       if (this.ls.bounty === id) {
         n += POINTS_BOUNTY
         why = 'Bounty claimed'
         this.host.chat(`${by} claimed the bounty on ${this.host.nameOf(id)}!`)
       }
       this.give(killer, n, why)
-      this.kills.set(killer, (this.kills.get(killer) ?? 0) + 1)
+      this.kills.set(killer, (this.kills.get(killer) ?? 0) + times)
     }
     if (this.ls.bounty === id) this.ls.bounty = ''
     if (by && !burnt && this.phase === PHASE_ROUND && !this.inLava(id)) {
@@ -455,6 +461,15 @@ export class LavaMatch {
       if (a.at === HOT_AT) this.pickHotZone()
     }
     if (ls.bounty && (!bountyOn(t) || !this.alive.has(ls.bounty))) ls.bounty = ''
+    // (the bounty lasts 3 minutes: the user, 2026-12-15) a new one on the leader a little after each is
+    // claimed or gone, while the bounty time is on
+    if (!ls.bounty && bountyOn(t)) {
+      this.bountyWait += dt
+      if (this.bountyWait >= BOUNTY_AGAIN) {
+        this.bountyWait = 0
+        this.pickBounty()
+      }
+    } else this.bountyWait = 0
     // the build zone back to its bare floor for the next lobby (everyone near it is told, few or none by now)
     if (!this.zoneCleared && t >= ZONE_CLEAR_AT) {
       this.zoneCleared = true

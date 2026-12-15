@@ -251,16 +251,17 @@ const KIND_EXTRA = 10
 const WOOD_INDEX = Object.fromEntries(WOODS.map((w, i) => [w.id, i]))
 
 /**
- * Lava Survival's islands are an Autumn biome (the user, 2026-12-14): every tree on them an oak (red
- * leaves), a maple (orange) or a birch (yellow): the leaves' colours are the browser's (client
- * voxel/mesher.ts AUTUMN_*; a maple's own picture is orange). Which one by where it stands, oaks the most.
+ * Lava Survival's islands are green woods (the user, 2026-12-15, with a picture of bright green woods; on
+ * 2026-12-14 they had been an Autumn biome with red, orange and yellow leaves): every tree on them an oak
+ * or a birch, both with green leaves (their bright colours are the browser's: client voxel/mesher.ts
+ * LAVA_*). No maples: a maple's own picture is orange. Which one by where it stands, oaks the most.
  */
-const AUTUMN_WOODS = ['oak', 'oak', 'oak', 'maple', 'maple', 'birch', 'birch'] as const
-export const autumnWood = (x: number, z: number): string => AUTUMN_WOODS[hash32(Math.imul(x, 73856093) ^ Math.imul(z, 19349663) ^ 0xa0e7) % AUTUMN_WOODS.length]
+const ISLAND_WOODS = ['oak', 'oak', 'oak', 'oak', 'oak', 'birch', 'birch'] as const
+export const islandWood = (x: number, z: number): string => ISLAND_WOODS[hash32(Math.imul(x, 73856093) ^ Math.imul(z, 19349663) ^ 0xa0e7) % ISLAND_WOODS.length]
 /** a tree of the land, as it grows on an island (no cacti there) */
-const autumnTree = (t: Tree): Tree | null => {
+const islandTree = (t: Tree): Tree | null => {
   if (t.kind === KIND_CACTUS) return null
-  const id = autumnWood(t.x, t.z)
+  const id = islandWood(t.x, t.z)
   const wood = WOODS[WOOD_INDEX[id]]
   const kind = id === 'oak' ? KIND_OAK : id === 'birch' ? KIND_BIRCH : KIND_EXTRA + WOOD_INDEX[id]
   const [lo, hi] = wood.height ?? [5, 6]
@@ -633,11 +634,11 @@ export const generateChunk = (seed: number, cx: number, cz: number, out: Uint16A
   if (v2) refineSurface(out, seed, c, ox, oz)
 
   // 5. trees and cacti from this chunk and its 8 neighbours (Lava Survival: only those well inside the
-  //    island, on ground its shore keeps: lavaTreeKept; and each an autumn tree: autumnTree)
+  //    island, on ground its shore keeps: lavaTreeKept; and each an island tree: islandTree)
   if (trees) {
     const growTree = (t: Tree) => {
       if (!isle) return placeTree(out, cx, cz, t, c.si)
-      const a = lavaTreeKept(seed, isle, t) ? autumnTree(t) : null
+      const a = lavaTreeKept(seed, isle, t) ? islandTree(t) : null
       if (a) placeTree(out, cx, cz, a, c.si)
     }
     for (let dz = -1; dz <= 1; dz++)

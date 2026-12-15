@@ -78,3 +78,8 @@ export function sideIcon(name: string): string {
   urls.set(name, url)
   return url
 }
+
+/** every picture made now (while the game loads), so none is made in the middle of a round's start */
+export function warmSideIcons() {
+  for (const name in ART) sideIcon(name)
+}
