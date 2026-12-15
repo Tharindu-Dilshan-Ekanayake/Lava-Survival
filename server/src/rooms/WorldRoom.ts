@@ -11,7 +11,7 @@ import { VoxelWorld, chunkKey, chunkOf, packChunkSet } from '../sim/voxel.ts'
 import { GameSession } from '../sim/session.ts'
 import { GEN_LATEST, GEN_LAVA, GEN_VOID, findWorldSpawn, spawnSpot } from '../sim/worldgen.ts'
 import Inventory, { applyInvOp, type InvOp, type ItemStack } from '../sim/inventory.ts'
-import { ACT_MASK, CHUNK, EYE_HEIGHT, HEIGHT } from '../sim/constants.ts'
+import { ACT_HURT, ACT_MASK, CHUNK, EYE_HEIGHT, HEIGHT } from '../sim/constants.ts'
 import { mobFlags, mobVariant, type SimPlayer } from '../sim/mobs.ts'
 import type { FurnaceData, FurnaceSlot } from '../sim/furnace.ts'
 import { cleanWaypoints, type Waypoint } from '../sim/waypoints.ts'
@@ -173,6 +173,8 @@ type PlayerData = {
   spawn?: { x: number; y: number; z: number } | null
   /** just (re)spawned: other players' blows do nothing until then (ms; hitting someone ends it) */
   protectUntil?: number
+  /** hurt: until when (ms) the room itself shows them red to everyone (ACT_HURT in their state), not waiting for their browser */
+  hurtUntil?: number
   /** the last player who hit them and when (ms): named if they die soon after */
   lastHit?: { name: string; at: number; id?: string } | null
 }
@@ -187,6 +189,8 @@ const SPAWN_TRIES = 60
 const MAP_PLAYERS_EVERY = 2
 /** after a (re)spawn other players cannot hurt you for this long (ms) */
 const SPAWN_GUARD_MS = 4000
+/** a player hurt shows red to everyone this long (their own browser's flash is 0.4 s) */
+const HURT_SHOW_MS = 400
 /** a death this soon after another player's blow names them (ms) */
 const KILL_CREDIT_MS = 10000
 
@@ -659,7 +663,11 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       p.ry = msg.ry
       this.updateGhost(client.sessionId, p)
       if (isNum(msg.rx)) p.rx = Math.max(-1.6, Math.min(1.6, msg.rx))
-      if (isNum(msg.f)) p.act = msg.f & ACT_MASK
+      if (isNum(msg.f)) {
+        // (hurt: the room's own word while it lasts, else none: the browser's late bit would only prolong it)
+        const hurt = (this.players.get(client.sessionId)?.hurtUntil ?? 0) > Date.now()
+        p.act = (msg.f & ACT_MASK & ~ACT_HURT) | (hurt ? ACT_HURT : 0)
+      }
       if (isNum(msg.sw)) p.swing = msg.sw & 255
       const pd = this.players.get(client.sessionId)
       if (pd) pd.saveDirty = true
@@ -1263,6 +1271,13 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
             pd.invDirty = true
             pd.saveDirty = true
           }
+          // (the user, 2026-12-15: others see a player hit go red) the room says so now, in the state everyone
+          // reads: not via the victim's browser and back (a round trip late, and the flash only 0.4 s long)
+          const hit = this.state.players.get(playerId)
+          if (pd && hit && amount > 0 && !blocked && !tap) {
+            pd.hurtUntil = Date.now() + HURT_SHOW_MS
+            hit.act |= ACT_HURT
+          }
           this.clients.find(c => c.sessionId === playerId)?.send('hurt', { amount, x, z, blocked: !!blocked, ...(tap ? { tap: true } : {}) })
         },
         // a player's blow or arrow hurt another: named if they die soon; landing a hit ends the striker's spawn guard
@@ -1635,8 +1650,14 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.bots?.tick(dt)
     }
     this.simPlayers.length = 0
+    const nowMs = Date.now()
     this.state.players.forEach((p, id) => {
       const pd = this.players.get(id)
+      // (a hurt flash over: the bit goes even when the player stands still and sends nothing)
+      if (pd?.hurtUntil && nowMs >= pd.hurtUntil) {
+        pd.hurtUntil = 0
+        p.act &= ~ACT_HURT
+      }
       // key: owners of tamed wolves (guests: their session); held: animals follow their food
       // hidden: invisible players go unnoticed by monsters
       const hidden = !!pd && (pd.inv.effects.invisibility?.t ?? 0) > this.session.time

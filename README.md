@@ -323,6 +323,14 @@ button (taken out, the user, 2026-12-15; `#save` shows only as Save and Exit in 
   Kill = 1 point (2 in the double points), bounty +3, hot zone +1 every 3 s, win = +5. Last player
   standing wins. (The hot zone was off for a while on 2026-12-15, not being in the 15 minute plan; it
   was 6:00-7:00 in the 8:30 round before.)
+- **Hurt flash** (the user, 2026-12-15: other players hit go red): a player who takes a hit shows red to
+  everyone for 0.4 s, then their own look comes back (box stand-ins, avatar cards and dressed avatars
+  all tint). It used to wait for the victim's own browser (hit sent to them, their `ACT_HURT` sent back,
+  then to the others: a round trip late, so on a real connection the flash was often missed); now the
+  room sets `ACT_HURT` in the victim's state itself when the hit lands and clears it 0.4 s later
+  (`hurtUntil`, `HURT_SHOW_MS` in `WorldRoom.ts`; a blocked blow, a shield tap and zero damage don't
+  count). Measured with two browsers: the flash showed 0-70 ms after the blow (it was 100-250 ms), 4
+  of 4 blows, 0.43-0.47 s each, on LOW and HIGH.
 - **Boxity leaderboards** (the user, 2026-12-15: points, wins and time played, each the total over
   every round: 12 points in one round and 5 in the next make 17). Three boards on the game's Boxity
   page and behind Boxity's trophy button, each with This Week and All Time: **Points** (every point a
