@@ -1408,6 +1408,49 @@ body.mobile .minimap-view {
 .chest-screen .pack-grid {
   margin-bottom: 10px;
 }
+/* the title row: the name, then Take all on the right (the user, 2026-12-15), clear of the close button */
+.inv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.take-all {
+  margin-right: 38px;
+  padding: 3px 10px 2px;
+  font: inherit;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffffff;
+  background: #6f6f6f;
+  border: 2px solid;
+  border-color: #9a9a9a #3a3a3a #3a3a3a #9a9a9a;
+  box-shadow: 0 0 0 1px #000000;
+  cursor: pointer;
+}
+.take-all:hover,
+.take-all:focus-visible {
+  background: #858585;
+  outline: none;
+}
+.take-all:active {
+  border-color: #3a3a3a #9a9a9a #9a9a9a #3a3a3a;
+}
+.take-all[hidden] {
+  display: none;
+}
+/* a finger: a bigger button, clear of the bigger close button */
+@media (pointer: coarse) {
+  .take-all {
+    margin-right: 50px;
+    padding: 7px 14px 6px;
+  }
+  .inv-screen.close-right .take-all,
+  .inv-screen.close-top .take-all {
+    margin-right: 0;
+  }
+}
 
 /* ---- Select World (single player worlds) ---- */
 .worlds-screen {
@@ -1999,11 +2042,14 @@ body.mobile.portrait .toast {
     width: 28px;
     height: 28px;
   }
+  /* (a chest's or a backpack's grid too: it kept 56 px columns round 40 px slots, wider than the inventory) */
   .inv-screen .main-grid,
-  .inv-screen .hotbar-grid {
+  .inv-screen .hotbar-grid,
+  .inv-screen .pack-grid {
     grid-template-columns: repeat(9, 40px);
   }
-  .inv-screen .main-grid {
+  .inv-screen .main-grid,
+  .inv-screen .pack-grid {
     margin-bottom: 6px;
   }
   .inv-screen .craft-grid,
@@ -4556,6 +4602,10 @@ body.lava-watching .touch-ui { display: none !important; }
   text-shadow: 2px 2px 0 #3f3f3f;
 }
 .lava-watch { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
+/* (the user, 2026-12-15: the buttons would not take a click) .lava-ui lets clicks through to the game: these
+   two panels take them */
+.lava-watch,
+.lava-late { pointer-events: auto; }
 /* over the hearts, hunger and armour (the .hud stands 82 x --k over the hotbar's gap; its rows are about
    46 x --k tall): it stood on the hearts on a short window (the user, 2026-12-14) */
 .lava-late { bottom: calc((82px + 56px) * var(--k, 1) + var(--hotbar-gap, 12px) + var(--safe-b, 0px)); }
@@ -4585,6 +4635,10 @@ body.lava-watching .touch-ui { display: none !important; }
 .lava-watch .button,
 .lava-late .button { width: auto; min-width: 0; height: 34px; margin: 0; padding: 0 16px; font-size: 14px; }
 .ll-row { display: flex; gap: 8px; }
+/* how to click it while the game holds the mouse (a computer only) */
+.ll-hint { font-size: 11px; color: #bdbdbd; text-shadow: 1px 1px 0 #2a2a2a; }
+.ll-hint:empty,
+body.mobile .ll-hint { display: none; }
 body.mobile .lw-sub { display: none; }
 body.mobile .lava-late { bottom: auto; top: 40%; }
 .death .death-sub.hidden { display: none; }
@@ -4638,9 +4692,12 @@ body.mobile:not(.portrait) > .menu:not(.start) { padding-top: calc(60px + var(--
 /* an inventory, chest or crafting panel open: the card makes way (ui/index.ts sets .inv-open) */
 body.mobile .lava-ui.inv-open .lava-side { display: none; }
 /* the pause menu or Options open (the user, 2026-12-15: the card lay over Resume): the match's whole HUD and
-   the chat's passing lines make way, on every screen (they sit over the menu, z-index 1). Only the body's own
-   children are looked at (see .touch-ui above). */
-body:has(> .menu:not(.hidden), > .options:not(.hidden)) > .lava-ui,
+   the chat's passing lines make way (they sit over the menu, z-index 1). On a computer the round's offer
+   (Join / Spectate) and the watch panel stay over the pause menu, under its buttons: Esc is how their buttons
+   get the mouse. Only the body's own children are looked at (see .touch-ui above). */
+body:has(> .menu:not(.hidden)) > .lava-ui > :not(.lava-late):not(.lava-watch),
+body.mobile:has(> .menu:not(.hidden)) > .lava-ui,
+body:has(> .options:not(.hidden)) > .lava-ui,
 body:has(> .menu:not(.hidden), > .options:not(.hidden)) > .chat:not(.open) { display: none; }
 /* sideways the corner buttons sit left of the card (they made room for a minimap a match has none of) */
 body.mobile.lava-mode:not(.portrait):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) .tc-top { right: calc(18px + var(--safe-r) + var(--card-w)); }

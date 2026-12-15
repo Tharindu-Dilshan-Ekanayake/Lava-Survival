@@ -22,7 +22,7 @@ import type { WoodData } from '../sim/content/types.ts'
 import { ARENA_HALF, lavaLevelAt, type Arena } from '../sim/lava.ts'
 import { hash32, rng } from '../sim/random.ts'
 import { buildTree } from '../sim/trees.ts'
-import { autumnWood } from '../sim/worldgen.ts'
+import { islandWood } from '../sim/worldgen.ts'
 
 /** what the riches need of the world */
 export type ArenaWorld = {
@@ -77,8 +77,8 @@ const TREES_MAX = 72
 /** what a planted tree may stand on */
 const SOIL = new Set<number>([B.grass_block, B.dirt, B.snowy_grass, B.snow_block, B.sand, B.red_sand, B.moss_block, B.mud])
 const WOOD_BY_ID = new Map<string, WoodData>(WOODS.map(w => [w.id, w]))
-/** the tree planted at (x, z): the island is an Autumn biome (sim/worldgen.ts autumnWood: oak, maple or birch), whatever the land */
-const woodFor = (x: number, z: number) => WOOD_BY_ID.get(autumnWood(x, z)) ?? WOODS[0]
+/** the tree planted at (x, z): the island's green woods (sim/worldgen.ts islandWood: oak or birch), whatever the land */
+const woodFor = (x: number, z: number) => WOOD_BY_ID.get(islandWood(x, z)) ?? WOODS[0]
 
 /** loot chests per round (one for each player of a full room), at least this far apart; what they hold (content/data/loot.ts) */
 const CHESTS = 15
@@ -94,11 +94,11 @@ export const arenaChunks = (cx: number, cz: number, half: number = ARENA_HALF) =
 }
 
 /**
- * the riches stay over the lava until this far into the round, the middle of the loot time (2 minutes:
+ * the riches stay over the lava until this far into the round, the middle of the loot time (3 minutes:
  * sim/lava.ts PVP_AT; an island is low land by the sea: kept over the lava until fighting opens it would
  * have little of them; the user, 2026-12-14: everything quick to find)
  */
-const RICH_UNTIL = 60
+const RICH_UNTIL = 90
 /** the lowest a vein's block (a rock's, a chest's, a planted tree's ground) may be */
 export const veinFloor = (a: Arena) => Math.ceil(lavaLevelAt(RICH_UNTIL, a.base, a.top, a.cap)) + 1
 
@@ -175,7 +175,7 @@ export const seedArena = (a: Arena, salt: number, w: ArenaWorld) => {
     }
 
   // the trees: the logs already standing, then more trees until there is wood enough (before the rocks,
-  // which keep to open ground: never under a crown). Each an autumn tree (oak, maple, birch), on soil over the lava's
+  // which keep to open ground: never under a crown). Each an island tree (oak or birch), on soil over the lava's
   // height when fighting opens, with room round it; leaves only go into air.
   for (let j = 0; j < side; j++)
     for (let i = 0; i < side; i++) {

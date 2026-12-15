@@ -11,7 +11,7 @@
 import { GEN_LAVA, generateChunk } from '../../../server/src/sim/worldgen.ts'
 import { CHUNK_VOLUME, chunkKey, blockIndex } from '../../../server/src/sim/voxel.ts'
 import { CHUNK } from '../../../server/src/sim/constants.ts'
-import { meshChunk, setAutumnWorld, setCutoutTiles, setHideGrass, shapeOf } from './mesher'
+import { meshChunk, setCutoutTiles, setHideGrass, setLavaWorld, shapeOf } from './mesher'
 import { sectionVisibility } from './sections'
 import { RegionBuilder, regionKeyOf } from './regions'
 
@@ -99,7 +99,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
   if (m.type === 'init') {
     if (m.cut) setCutoutTiles(m.cut)
     if (m.grass !== undefined) setHideGrass(!m.grass)
-    setAutumnWorld(m.version === GEN_LAVA)
+    setLavaWorld(m.version === GEN_LAVA)
     if (m.flowers !== undefined) flowersOn = m.flowers
     if (m.lod !== undefined) lod = m.lod
     farChunks.clear()

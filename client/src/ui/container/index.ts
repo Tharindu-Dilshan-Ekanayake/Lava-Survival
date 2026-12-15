@@ -14,6 +14,8 @@ export type ContainerOptions = {
   locked?: () => number
   /** an extra class for its layout (content phase 11: machines' 3 x 3 grid, a funnel's row of 5) */
   cls?: string
+  /** a Take all button by the title (chests and barrels: the user, 2026-12-15) */
+  takeAll?: boolean
 }
 
 /**
@@ -29,12 +31,21 @@ export default class ContainerScreen {
     // its own layout class, else the space's (backpack / chest)
     this.root.className = `inv-screen container-screen ${opts.cls ?? `${opts.space === 'pack' ? 'backpack' : opts.space}-screen`} hidden`
     this.root.innerHTML = `
-      <div class="inv-title"></div>
+      <div class="inv-title inv-head"><span class="inv-name"></span><button type="button" class="take-all" hidden>Take all</button></div>
       <div class="inv-grid pack-grid"></div>
       <div class="inv-title">Inventory</div>
       <div class="inv-grid main-grid"></div>
       <div class="inv-grid hotbar-grid"></div>`
-    this.titleEl = this.root.querySelector('.inv-title') as HTMLElement
+    this.titleEl = this.root.querySelector('.inv-name') as HTMLElement
+    const take = this.root.querySelector('.take-all') as HTMLButtonElement
+    if (opts.takeAll) {
+      take.hidden = false
+      take.addEventListener('click', e => {
+        e.preventDefault()
+        take.blur()
+        this.takeAll()
+      })
+    }
     document.body.appendChild(this.root)
     this.cursorEl.className = 'item cursor-stack hidden'
     document.body.appendChild(this.cursorEl)
@@ -77,6 +88,17 @@ export default class ContainerScreen {
     if (space === 'inv') this.invEls[index] = el
     else this.boxEls[index] = el
     return el
+  }
+
+  /**
+   * everything in the container into the inventory, as far as it fits: a shift-click on each slot that holds
+   * something (each one checked by the world, like any click)
+   */
+  takeAll() {
+    const slots = this.opts.slots()
+    if (!this.isOpen || !slots) return
+    const n = Math.min(this.opts.size, slots.length)
+    for (let i = 0; i < n; i++) if (slots[i]) this.ops({ op: 'shift', space: this.opts.space, i })
   }
 
   /** show it (the caller already opened the container); false when there is nothing to show */

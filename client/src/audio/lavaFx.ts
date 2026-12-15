@@ -10,7 +10,7 @@
  *    and a wave of it rolling in);
  *  - a bounty: two strikes of a real bell (its hum, prime, minor-third tierce, quint and nominal, each
  *    partial a close pair that beats);
- *  - the border closing in: a two-tone horn (a reed's buzz through a horn's resonances);
+ *  - the red zone closing in: a heartbeat on a big drum under a dark swelling chord and a rush of air;
  *  - a point: two coins clinking;
  *  - out of the round: falling into lava (a heavy plop, then a sizzle) under a low falling note;
  *  - the round over: a tam-tam (inharmonic partials, the high ones blooming after the strike);
@@ -380,35 +380,58 @@ const bounty = (ctx: Ctx) => {
   return finish(b, 0.45, 0.35)
 }
 
-/** the border closes in: a two-tone horn, three calls (a reed's buzz through a horn's resonances) */
+/**
+ * The red zone closes in (the user, 2026-12-15: the old two-tone horn sounded like a siren, "mokkdo ekak
+ * wage"): a wall of heat coming. Two beats on a big low drum, like a heart, under a dark swell (a low minor
+ * chord of buzzing reeds, each a detuned pair, their filter opening and the pitch leaning up as it grows,
+ * then closing as it goes) and a rush of air rising with it. FINAL ZONE! plays it lower (detune).
+ */
 const warn = (ctx: Ctx) => {
-  const b = alloc(ctx, 1.25, 32000)
+  const LEN = 1.75
+  const b = alloc(ctx, LEN, 24000)
   const { d, rate, n } = b
   const r = rng(964)
-  // a buzz: the harmonics falling off as 1/h (a sawtooth's), as many as fit below the band's top
-  const saw = [1, 1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 6, 1 / 7, 1 / 8, 1 / 9, 1 / 10]
-  let ph = 0
-  let jitter = 0
+  // the swell: 0 to 1 by 0.95 s (eased), held a moment, gone by the end
+  const swellAt = (t: number) => {
+    const up = Math.min(1, Math.max(0, (t - 0.04) / 0.9))
+    const down = Math.min(1, Math.max(0, (LEN - 0.05 - t) / 0.6))
+    return up * up * (3 - 2 * up) * down
+  }
+  // the chord: G1, G2, B flat 2, D3 (a sawtooth's harmonics each, as many as fit under the band's top)
+  const notes = [49, 98, 116.54, 146.83]
+  const loud = [0.55, 1, 0.6, 0.5]
+  const H = 20
+  const saw = new Float64Array(H)
+  for (let h = 0; h < H; h++) saw[h] = 1 / (h + 1)
+  const ph = new Float64Array(notes.length * 2)
+  const lp = new Biquad(rate)
+  const lp2 = new Biquad(rate)
+  const air = new Biquad(rate)
   for (let i = 0; i < n; i++) {
     const t = i / rate
-    const k = t % 0.4
-    const f = k < 0.17 ? 740 : 554.37
-    // each call: in quickly, the two tones without a gap, out quickly
-    const e = k < 0.36 ? Math.min(1, k / 0.006) * Math.min(1, (0.36 - k) / 0.02) : 0
-    jitter += ((r() * 2 - 1) * 0.004 - jitter) * 0.002
-    ph += (TAU * f * (1 + jitter)) / rate
-    d[i] = harmonics(ph, Math.min(saw.length, Math.floor((rate * 0.45) / f)), saw) * Math.min(1, e)
+    const sw = swellAt(t)
+    if ((i & 31) === 0) {
+      lp.set('lp', 150 + 2200 * sw * sw, 1.1)
+      lp2.set('lp', 150 + 2200 * sw * sw, 0.7)
+      air.set('bp', 350 + 2100 * sw, 1.3)
+    }
+    // leaning up as it grows (40 cents), a slow shared waver
+    const bend = Math.pow(2, (40 * sw + 6 * Math.sin(TAU * 3.1 * t)) / 1200)
+    let v = 0
+    for (let k = 0; k < notes.length; k++) {
+      const f = notes[k] * bend
+      const top = Math.min(H, Math.max(1, Math.floor((rate * 0.45) / (f * 1.004))))
+      ph[2 * k] += (TAU * f) / rate
+      ph[2 * k + 1] += (TAU * f * 1.004) / rate
+      v += loud[k] * (harmonics(ph[2 * k], top, saw) + harmonics(ph[2 * k + 1], top, saw))
+    }
+    d[i] += lp2.run(lp.run(v * 0.18)) * sw + air.run(r() * 2 - 1) * 0.3 * sw * sw
   }
-  // the horn: its two resonances and the direct buzz, a little driven, the bell's mouth taking the top off
-  const f1 = new Biquad(rate).set('bp', 1350, 2.4)
-  const f2 = new Biquad(rate).set('bp', 2800, 3)
-  const mouth = new Biquad(rate).set('lp', 5000, 0.7)
-  for (let i = 0; i < n; i++) {
-    const x = d[i]
-    d[i] = mouth.run(Math.tanh((f1.run(x) * 1.6 + f2.run(x) * 0.9 + x * 0.3) * 0.9))
-  }
-  room(b, 0.1, 0.5)
-  return finish(b, 0.5, 0.02)
+  // the heartbeat: two low hits, the second a little lower and softer
+  drum(b, r, 0, 62, 1.3, 6)
+  drum(b, r, 0.21, 55, 1, 7)
+  room(b, 0.18, 0.8)
+  return finish(b, 0.6, 0.25)
 }
 
 /** the final flood: an earth boom, then a wave of molten rock rolling in, bubbling and crackling */

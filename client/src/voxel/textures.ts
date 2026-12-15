@@ -127,7 +127,7 @@ const dirtAt = (x: number, y: number, seed = 41) => {
   if (h > 0.885 && h < 0.9) return [118, 112, 104] as Rgb
   return shade(DIRT, 0.84 + n * 0.3)
 }
-const GRASS_SIDE: Rgb = [96, 138, 58]
+const GRASS_SIDE: Rgb = [100, 172, 56]
 
 const P: Record<string, (t: Tile) => void> = {
   stone: t => t.each((x, y) => stoneAt(x, y)),
@@ -151,10 +151,11 @@ const P: Record<string, (t: Tile) => void> = {
     }),
   dirt: t => t.each((x, y) => dirtAt(x, y)),
   // grey: tinted green by the biome
+  // (a crisp speckle on soft patches: the user's 2026-12-15 picture of bright green woods)
   grass_block_top: t =>
     t.each((x, y) => {
       const n = fbm(x, y, 71)
-      let v = 150 + n * 62
+      let v = 140 + n * 50 + hash(x, y, 70) * 40
       if (hash(x, y, 72) > 0.86 && hash(x, y + 1, 72) > 0.4) v += 18
       if (hash(x, y, 73) > 0.95) v -= 30
       return grey(v)
@@ -284,7 +285,7 @@ for (const [name, w] of Object.entries(WOOD)) {
       const fronds = w.shape === 'fronds' && (x + 16 - y) % 5 === 0 ? 0.84 : 1
       const k = edge * needles * strands * fronds
       if (w.leaf) return shade(mix(w.leaf, [w.leaf[0] * 0.75, w.leaf[1] * 0.9, w.leaf[2] * 0.8], n), (0.82 + n * 0.3) * k)
-      return grey((120 + n * 90) * k)
+      return grey((104 + n * 80 + hash(x, y, w.seed + 14) * 44) * k)
     })
   // stripped: the pale wood under the bark, with fibres
   P[`stripped_${name}_log`] = t =>

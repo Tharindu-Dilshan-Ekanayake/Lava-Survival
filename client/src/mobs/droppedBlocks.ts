@@ -22,7 +22,7 @@ const CUBE = new Uint8Array(BLOCK_DEFS.length)
 for (const d of BLOCK_DEFS) if (d && d.item && (RENDER[d.id] === RENDER_CUBE || RENDER[d.id] === RENDER_CACTUS)) CUBE[d.id] = 1
 export const isCubeItem = (block: number | undefined, id: string) => block !== undefined && CUBE[block] === 1 && BLOCK_DEFS[block]?.name === id
 
-const TINT_RGB: Record<number, number> = { [TINT_GRASS]: 0x91bd59, [TINT_PLANT]: 0x91bd59, [TINT_FOLIAGE]: 0x77ab2f, [TINT_BIRCH]: 0x80a755, [TINT_SPRUCE]: 0x619961 }
+const TINT_RGB: Record<number, number> = { [TINT_GRASS]: 0x80d850, [TINT_PLANT]: 0x80d850, [TINT_FOLIAGE]: 0x78da3c, [TINT_BIRCH]: 0x9edc50, [TINT_SPRUCE]: 0x619961 }
 
 const cubeVertex = /* glsl */ `
 attribute float aFace;

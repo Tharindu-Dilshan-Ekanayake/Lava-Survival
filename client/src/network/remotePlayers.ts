@@ -37,11 +37,17 @@ const ANIMATE_FAR = 40
  * frame rate holds), down one when it is near them. Never more than HARD_MAX, never fewer than the
  * preset's own number while there is room.
  */
-const HARD_MAX = { LOW: 10, MEDIUM: 16, HIGH: 24 } as const
+const HARD_MAX = { LOW: 14, MEDIUM: 16, HIGH: 24 } as const
 const CALL_BUDGET = isMobile ? 80 : 150
 const TRI_BUDGET = { LOW: 100_000, MEDIUM: 300_000, HIGH: 300_000 } as const
 /** the tag floats this far above the eye (over the head) */
 const NAME_UP = 0.48
+
+/** a match's bot (server/src/rooms/lavaBots.ts: guest_bot<n>): no look of its own */
+const isBot = (playerId: string) => playerId.startsWith('guest_bot')
+/** who is dressed first: real players, then bots; nearest first in each */
+const byDressOrder = (a: { playerId: string; dist: number }, b: { playerId: string; dist: number }) =>
+  Number(isBot(a.playerId)) - Number(isBot(b.playerId)) || a.dist - b.dist
 
 // the stand-ins' instance colours: as they are, and red for a moment when hurt (as the dressed rig)
 const WHITE = new THREE.Color(1, 1, 1)
@@ -544,7 +550,9 @@ export default class RemotePlayers {
     const tris = this.peakTris
     this.peakCalls = this.peakTris = 0
     const triBudget = TRI_BUDGET[preset.name]
-    if (base === 0) this.dressCap = 0 // a slow phone: boxes for now (quality.dressedNow)
+    // a phone that stayed slow (quality.dressedNow): one fewer a second, not all at once (each comes back
+    // with a rig to build)
+    if (base === 0) this.dressCap = Math.max(0, Math.min(this.dressCap, wearing) - 1)
     else if (calls > CALL_BUDGET * 0.92 || tris > triBudget * 0.92 || quality.fps < 45) this.dressCap = Math.max(Math.min(base, 2), this.dressCap - 1)
     else if (calls < CALL_BUDGET - 14 && tris < triBudget * 0.8 && quality.fps >= 55 && wearing >= this.dressCap) this.dressCap = Math.min(hard, this.dressCap + 1)
     else if (this.dressCap === 0) this.dressCap = Math.min(base, 2)
@@ -557,10 +565,14 @@ export default class RemotePlayers {
     const list = this.byDistance
     list.length = 0
     for (const s of this.tracked.values()) list.push(s)
-    list.sort((a, b) => a.dist - b.dist)
+    // (the user, 2026-12-15: players in their real avatars) real players first, nearest first; a match's bots
+    // (no look of their own) only with what is left
+    list.sort(byDressOrder)
     for (let i = 0; i < list.length; i++) {
       const s = list[i]
-      const want = i < dressed && s.dist <= maxDist * 1.2
+      // (a bot has no look of its own: its stand-in is its own avatar's body in the built-in skin, and the
+      // slot goes to a real player)
+      const want = i < dressed && s.dist <= maxDist * 1.2 && !isBot(s.playerId)
       if (want && !s.avatar && built < 1) {
         built++
         s.avatar = new RemoteAvatar(s.root)

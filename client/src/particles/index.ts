@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three'
 import { uploadFirst } from '../utils'
-import { B, FACE_TILES, SOLID, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE } from '../../../server/src/sim/blocks.ts'
+import { FACE_TILES, SOLID, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE } from '../../../server/src/sim/blocks.ts'
 import { atlasCanvas, atlasTexture, paintAtlas } from '../voxel/atlas'
 import { ATLAS_TILES } from '../voxel/mesher'
 
@@ -17,15 +17,8 @@ const MAX = 320
 /** one atlas tile in uv, and a piece of it (3 of its 16 pixels: small crumbs, smaller than the dropped block) */
 const TILE_UV = 1 / ATLAS_TILES
 const PIECE_UV = (TILE_UV * 3) / 16
-/** leaf / plant / grass-top tints for the pieces */
-const TINT_RGB: Record<number, number> = { [TINT_GRASS]: 0x91bd59, [TINT_PLANT]: 0x91bd59, [TINT_FOLIAGE]: 0x77ab2f, [TINT_BIRCH]: 0x80a755, [TINT_SPRUCE]: 0x619961 }
-/** Lava Survival's autumn islands (voxel/mesher.ts AUTUMN_*): oak leaves red, birch yellow, while the player is on one */
-const AUTUMN_OAK = new THREE.Color(0xd43c26)
-const AUTUMN_BIRCH = new THREE.Color(0xf0c22e)
-let autumn = false
-export const setAutumnLeaves = (on: boolean) => {
-  autumn = on
-}
+/** leaf / plant / grass-top tints for the pieces (Lava Survival's bright greens: voxel/mesher.ts LAVA_*_A) */
+const TINT_RGB: Record<number, number> = { [TINT_GRASS]: 0x80d850, [TINT_PLANT]: 0x80d850, [TINT_FOLIAGE]: 0x78da3c, [TINT_BIRCH]: 0x9edc50, [TINT_SPRUCE]: 0x619961 }
 const WHITE = new THREE.Color(1, 1, 1)
 const GRAVITY = 16
 /** air drag per second (velocity kept after one second) */
@@ -136,8 +129,6 @@ if (vTex.z > 0.5) {
   }
 
   private tintOf(id: number) {
-    if (autumn && id === B.oak_leaves) return AUTUMN_OAK
-    if (autumn && TINT[id] === TINT_BIRCH) return AUTUMN_BIRCH
     let c = this.tints.get(id)
     if (!c) {
       const rgb = TINT_RGB[TINT[id]]

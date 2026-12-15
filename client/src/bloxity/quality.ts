@@ -101,6 +101,16 @@ const detect = (): Quality => {
   return 'HIGH'
 }
 const ORDER: Quality[] = ['LOW', 'MEDIUM', 'HIGH']
+/** the window's size, kept when it changes (read every second by reportFps) */
+let viewW = typeof window === 'undefined' ? 0 : window.innerWidth
+let viewH = typeof window === 'undefined' ? 0 : window.innerHeight
+if (typeof window !== 'undefined')
+  window.addEventListener('resize', () => {
+    viewW = window.innerWidth
+    viewH = window.innerHeight
+  })
+/** LOW: a phone this slow for 4 s in a row sheds the dressed avatars (quality.dressedNow) */
+const AVATARS_SLOW_FPS = 45
 
 type Listener = (preset: QualityPreset) => void
 
@@ -140,6 +150,15 @@ class QualityStore {
   /** a world was entered: its first seconds (chunks still being made) do not count as a slow device */
   playStarted = () => {
     this.playSince = performance.now()
+    this.settle(10000)
+  }
+
+  /**
+   * the player was moved somewhere new (a match's island, back to its lobby): the land there is being made,
+   * so the next `ms` do not count against the avatars (the user, 2026-12-15: every round start took them away)
+   */
+  settle = (ms = 6000) => {
+    this.steadyAfter = Math.max(this.steadyAfter, performance.now() + ms)
   }
 
   get = () => this.current
@@ -199,10 +218,16 @@ class QualityStore {
   fps = 60
   /** LOW: dressed avatars are off until this time (ms): the phone had no frame time to spare */
   private avatarsOffUntil = 0
+  /** LOW: since when every second has been under AVATARS_SLOW_FPS (0: not now) */
+  private avatarsSlowSince = 0
+  /** fps before this time (ms) does not count against the avatars (the land being made: settle) */
+  private steadyAfter = 0
 
   /**
-   * dressed avatars allowed right now. A phone (LOW) below 48 fps shows other players as boxes (with
-   * their names) for at least 30 s, and dresses them again only once it is back at 57 fps or more.
+   * dressed avatars allowed right now. A phone (LOW) that stays under 45 fps for 4 s in a row (not a dip:
+   * a teleport, a burst of particles; and never while the land is being made) sheds them one a second
+   * (remotePlayers.ts), and dresses them again after 10 s at 55 fps or more. (Before, one second under
+   * 48 took every avatar away for 30 s: at every round start.)
    */
   dressedNow = (now: number) => (this.current.name === 'LOW' && now < this.avatarsOffUntil ? 0 : this.current.dressedAvatars)
 
@@ -211,7 +236,8 @@ class QualityStore {
     // 1. resolution first: down a step after 2 s under 50 fps, up again after 6 s at 58 or more (not
     // above a level that just proved too much)
     // a LOW PC may go down to about 560 000 drawn pixels (60 % of a small laptop screen, ~52 % of 1080p)
-    const pixels = window.innerWidth * window.innerHeight * Math.min(window.devicePixelRatio || 1, this.current.dpr) ** 2
+    // (the window's size as last resized: reading innerWidth here laid the page out once a second)
+    const pixels = viewW * viewH * Math.min(window.devicePixelRatio || 1, this.current.dpr) ** 2
     const floor = !isMobile && this.current.name === 'LOW' ? Math.max(0.5, Math.min(0.6, Math.sqrt(560000 / pixels))) : 0.75
     // (phones: their limit is the processor, fewer pixels would only blur)
     if (isMobile) {
@@ -260,8 +286,12 @@ class QualityStore {
     // 4. the preset: a step down after 3 s under 45 fps (under 30: straight to LOW)
     this.fps = this.fps * 0.5 + fps * 0.5
     if (this.current.name === 'LOW') {
-      if (this.fps < 48) this.avatarsOffUntil = Math.max(this.avatarsOffUntil, now + 30000)
-      else if (this.fps < 57 && now < this.avatarsOffUntil) this.avatarsOffUntil = now + 5000
+      if (fps < AVATARS_SLOW_FPS && now >= this.steadyAfter) {
+        if (!this.avatarsSlowSince) this.avatarsSlowSince = now
+        if (now - this.avatarsSlowSince >= 4000) this.avatarsOffUntil = Math.max(this.avatarsOffUntil, now + 10000)
+      } else this.avatarsSlowSince = 0
+      // off: back once it has held 55 fps for 10 s
+      if (fps < 55 && now < this.avatarsOffUntil) this.avatarsOffUntil = now + 10000
     }
     if (fps >= 45) {
       this.lowFpsSince = 0

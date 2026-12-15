@@ -86,7 +86,7 @@ const EQUIP_TIME = 0.18
 const SKIN = 0xc69067
 const SLEEVE = 0x4d8fd6
 /** leaf / grass tints for held blocks (as in the inventory icons) */
-const TINT_RGB: Record<number, number> = { [TINT_GRASS]: 0x91bd59, [TINT_PLANT]: 0x91bd59, [TINT_FOLIAGE]: 0x77ab2f, [TINT_BIRCH]: 0x80a755, [TINT_SPRUCE]: 0x619961 }
+const TINT_RGB: Record<number, number> = { [TINT_GRASS]: 0x80d850, [TINT_PLANT]: 0x80d850, [TINT_FOLIAGE]: 0x78da3c, [TINT_BIRCH]: 0x9edc50, [TINT_SPRUCE]: 0x619961 }
 
 /** stem: a sprite made from a block texture (torch, plant), held at its foot */
 type Item = { mesh: THREE.Mesh; flat: boolean; stem?: boolean }

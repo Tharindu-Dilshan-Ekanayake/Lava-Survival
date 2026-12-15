@@ -383,12 +383,12 @@ const paintSlices = () => {
 // ------------------------------------------------------------ isometric icons
 
 const ICON = 48
-/** biome tints used for icons and the map */
+/** biome tints used for icons and the map (Lava Survival's bright greens: mesher.ts LAVA_*_A) */
 export const TINTS: Record<number, string> = {
-  [TINT_GRASS]: '#8fbc59',
-  [TINT_PLANT]: '#8fbc59',
-  [TINT_FOLIAGE]: '#69a62f',
-  [TINT_BIRCH]: '#80a755',
+  [TINT_GRASS]: '#80d850',
+  [TINT_PLANT]: '#80d850',
+  [TINT_FOLIAGE]: '#78da3c',
+  [TINT_BIRCH]: '#9edc50',
   [TINT_SPRUCE]: '#619961'
 }
 
