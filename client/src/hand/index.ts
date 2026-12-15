@@ -45,12 +45,23 @@ export const HAND_POSE = {
    */
   // turned well round (about 80 degrees) so the tool reaches forward out of the fist and shows its
   // side and depth, like the classic held tool (a face-on sprite looked pasted onto the hand)
-  flat: { pos: [0.27, -0.24, -0.64], rot: [0.15, -1.4, 0.95], size: 0.5, grip: [-0.3, -0.3], at: [0.12, -0.1, 0] }
+  flat: { pos: [0.27, -0.24, -0.64], rot: [0.15, -1.4, 0.95], size: 0.5, grip: [-0.3, -0.3], at: [0.12, -0.1, 0] },
+  /**
+   * a shield (the user, 2026-12-15: "guard eka lassanata"), in the off hand as given here (in the main hand
+   * mirrored): upright in the lower corner, its face to the front and turned a little away from the middle so
+   * its edge shows its thickness, only its top part in view, by its centre. It had the tool's pose: lying
+   * across the corner on its side, a big slab. `up`: raised to block, it comes in and up (dx, dy, dz) and
+   * turns to face the front (dyaw), covering the lower side of the view as a guard does.
+   */
+  shield: { pos: [-0.45, -0.39, -0.68], rot: [-0.08, -0.32, 0.04], size: 0.33, up: [0.2, 0.18, 0.06, 0.3] }
 }
-/** items that face forward instead (a shield, a bow): seen edge-on they are a thin line */
-const FLAT_ROT: Record<string, [number, number, number]> = { shield: [-0.3, -0.75, 0.8], bow: [-0.15, -0.95, 0.65] }
-/** items held somewhere other than their lower left corner: a shield by its centre */
-const FLAT_GRIP: Record<string, [number, number]> = { shield: [0, -0.05] }
+/** items that face forward instead (a bow): seen edge-on they are a thin line */
+const FLAT_ROT: Record<string, [number, number, number]> = { bow: [-0.15, -0.95, 0.65] }
+/** items held somewhere other than their lower left corner (none now: a shield has its own pose) */
+const FLAT_GRIP: Record<string, [number, number]> = {}
+/** the view's up axis (the shield's turn as it is raised) */
+const UP = new THREE.Vector3(0, 1, 0)
+const isShield = (id: string | null) => !!id && ITEM_REGISTRY.get(id)?.use === 'shield'
 /** a torch, a sapling, a flower, a block's icon (a lantern, a door): held upright at its bottom middle */
 const STEM_GRIP: [number, number] = [0, -0.4]
 /** ...turned only a little, so it faces the eye (edge-on, a thin torch disappears) */
@@ -120,6 +131,11 @@ export default class FirstPersonHand {
   private readonly offHolder = new THREE.Group()
   private offX = 0
   private offY = 0
+  private offZ = 0
+  /** the off hand's item's resting turn about the view's up axis (a raised shield turns from it) */
+  private offYaw = 0
+  /** the off hand holds a shield (its own pose: applyPose) */
+  private offShield = false
   private offId: string | null = null
   private offMesh: THREE.Mesh | null = null
   private offMeshes = new Map<string, THREE.Mesh>()
@@ -211,13 +227,34 @@ export default class FirstPersonHand {
     this.itemHolder.rotation.set(rot[0], yaw, rot[2], 'YXZ')
     this.itemRest.copy(this.itemHolder.quaternion)
     this.itemHolder.scale.setScalar(it.size * (0.6 + 0.4 * fit))
-    // the off hand: the flat pose mirrored to the left
-    // (a bit smaller and further out than the main hand: it should not cover the view)
-    this.offX = -(P.flat.pos[0] + 0.07) * fit
-    this.offY = P.flat.pos[1] + (1 - fit) * 0.14 - 0.07
-    this.offHolder.position.set(this.offX, this.offY, P.flat.pos[2])
-    this.offHolder.rotation.set(P.flat.rot[0], -P.flat.rot[1], -P.flat.rot[2], 'YXZ')
-    this.offHolder.scale.setScalar(P.flat.size * 0.78 * (0.6 + 0.4 * fit))
+    const S = P.shield
+    if (this.item?.flat && isShield(this.heldId)) {
+      // a shield in the main hand: the shield pose mirrored to the right, by its centre (from the shoulder pivot)
+      this.itemHolder.position.set(-S.pos[0] * fit, S.pos[1] + (1 - fit) * 0.14, S.pos[2]).sub(this.pivot.position)
+      this.itemHolder.rotation.set(S.rot[0], -S.rot[1], -S.rot[2], 'YXZ')
+      this.itemRest.copy(this.itemHolder.quaternion)
+      this.itemHolder.scale.setScalar(S.size * (0.6 + 0.4 * fit))
+      this.item.mesh.position.set(0, 0, 0)
+    }
+    if (this.offShield) {
+      // the off hand's shield: its own pose (above)
+      this.offX = S.pos[0] * fit
+      this.offY = S.pos[1] + (1 - fit) * 0.14
+      this.offZ = S.pos[2]
+      this.offYaw = S.rot[1]
+      this.offHolder.rotation.set(S.rot[0], S.rot[1], S.rot[2], 'YXZ')
+      this.offHolder.scale.setScalar(S.size * (0.6 + 0.4 * fit))
+    } else {
+      // the off hand: the flat pose mirrored to the left
+      // (a bit smaller and further out than the main hand: it should not cover the view)
+      this.offX = -(P.flat.pos[0] + 0.07) * fit
+      this.offY = P.flat.pos[1] + (1 - fit) * 0.14 - 0.07
+      this.offZ = P.flat.pos[2]
+      this.offYaw = -P.flat.rot[1]
+      this.offHolder.rotation.set(P.flat.rot[0], -P.flat.rot[1], -P.flat.rot[2], 'YXZ')
+      this.offHolder.scale.setScalar(P.flat.size * 0.78 * (0.6 + 0.4 * fit))
+    }
+    this.offHolder.position.set(this.offX, this.offY, this.offZ)
   }
 
   /** the off hand's item: its own mesh (sharing the main hand's geometry), built once the icon is ready */
@@ -226,6 +263,10 @@ export default class FirstPersonHand {
     this.offId = id
     if (this.offMesh) this.offHolder.remove(this.offMesh)
     this.offMesh = null
+    if (isShield(id) !== this.offShield) {
+      this.offShield = !this.offShield
+      this.applyPose()
+    }
     if (!id) return
     let mesh = this.offMeshes.get(id)
     if (!mesh) {
@@ -606,6 +647,8 @@ export default class FirstPersonHand {
     this.offRoot.position.set(-Math.sin(this.walk) * 0.02 * this.bob, -Math.abs(Math.cos(this.walk)) * 0.03 * this.bob - this.equipDip * 0.08, 0)
     this.offHolder.position.x = this.offX
     this.offHolder.position.y = this.offY
+    this.offHolder.position.z = this.offZ
+    this.offHolder.rotation.y = this.offYaw
     if (u > 0.002) {
       const r = this.root.position
       const k = this.useKind
@@ -627,10 +670,18 @@ export default class FirstPersonHand {
         this.pivot.rotation.y += 0.35 * u
         this.pivot.rotation.z -= 0.22 * u
       } else if (k === 'shield') {
+        // raised: in and up, turned to face the front (HAND_POSE.shield.up; the main hand's mirrored)
+        const up = this.pose.shield.up
         if (offShield) {
-          // the off hand's shield comes up in front of the left side
-          this.offHolder.position.x += 0.1 * u
-          this.offHolder.position.y += 0.12 * u
+          this.offHolder.position.x += up[0] * u
+          this.offHolder.position.y += up[1] * u
+          this.offHolder.position.z += up[2] * u
+          this.offHolder.rotation.y += up[3] * u
+        } else if (isShield(this.heldId) && this.item?.flat) {
+          r.x -= up[0] * u
+          r.y += up[1] * u
+          r.z += up[2] * u
+          this.itemHolder.quaternion.premultiply(TMP_Q.setFromAxisAngle(UP, -up[3] * u))
         } else {
           r.x -= 0.09 * u
           r.y += 0.07 * u

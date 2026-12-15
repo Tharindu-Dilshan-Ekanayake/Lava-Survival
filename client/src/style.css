@@ -2339,6 +2339,12 @@ body:has(> .worldmap-screen:not(.hidden), > .worlds-screen:not(.hidden), > .menu
 .touch-ui.inv-open {
   z-index: 6;
 }
+/* (2026-12-15) none of the corner buttons either: on a phone the panel fills the screen and the chat and
+   close buttons sat on its slots and Quick Craft; the panel's own close button (.inv-close) closes it.
+   !important: the upright phone's grid of corner buttons (body.mobile.portrait...:has(> .minimap...)) is more specific */
+.touch-ui.inv-open .tc-top {
+  display: none !important;
+}
 .touch-ui.inv-open > :not(.tc-top),
 .touch-ui.inv-open #tc-map,
 .touch-ui.inv-open #tc-pause,
@@ -4350,11 +4356,12 @@ body.lava-mode #tc-swap { display: none !important; }
   z-index: 2;
   top: calc(8px + env(safe-area-inset-top, 0px));
   right: calc(8px + env(safe-area-inset-right, 0px));
-  min-width: 190px;
+  min-width: 160px;
   max-width: 42vw;
-  padding: 0 0 6px;
+  padding: 0 0 5px;
   color: #fff;
-  font-size: 15px;
+  /* (the user, 2026-12-15: smaller) */
+  font-size: 13px;
   line-height: 1.35;
   /* (the user, 2026-12-14: in the game's classic blocky look) a slab of dark stone: a black edge, lit along
      the top and left, shaded along the bottom and right, with a crust of pixel lava along its top */
@@ -4366,23 +4373,23 @@ body.lava-mode #tc-swap { display: none !important; }
 .lava-side::before {
   content: '';
   display: block;
-  height: 6px;
-  margin-bottom: 4px;
+  height: 5px;
+  margin-bottom: 3px;
   background:
     linear-gradient(transparent 4px, rgba(0, 0, 0, 0.5) 4px),
     repeating-linear-gradient(90deg, #ffcf3a 0 4px, #ff8a1a 4px 10px, #d9400e 10px 14px, #ff8a1a 14px 18px, #ffb22a 18px 24px);
 }
 /* a row: its picture, a tag, the words, the value on the right */
-.ls-row { display: flex; align-items: center; gap: 7px; padding: 1px 10px; white-space: nowrap; }
+.ls-row { display: flex; align-items: center; gap: 6px; padding: 1px 8px; white-space: nowrap; }
 .ls-row[hidden] { display: none; }
-.ls-ico { flex: none; width: 16px; height: 16px; background: center / 100% 100% no-repeat; image-rendering: pixelated; }
+.ls-ico { flex: none; width: 14px; height: 14px; background: center / 100% 100% no-repeat; image-rendering: pixelated; }
 .ls-k { flex: 1; min-width: 0; color: #d0d0d0; overflow: hidden; text-overflow: ellipsis; }
 .ls-v { margin-left: 8px; font-weight: normal; color: #fff; font-variant-numeric: tabular-nums; }
 .ls-lava .ls-v { color: #ffaa00; text-shadow: 2px 2px 0 #3f2a00; }
 .ls-soon .ls-v,
 .ls-wait .ls-k { color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; }
 /* the round's next event and the zone's: on a band of red */
-.ls-next { margin-top: 4px; padding-block: 2px; background: rgba(150, 22, 10, 0.4); box-shadow: inset 0 1px 0 rgba(255, 85, 85, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.4); }
+.ls-next { margin-top: 3px; padding-block: 1px; background: rgba(150, 22, 10, 0.4); box-shadow: inset 0 1px 0 rgba(255, 85, 85, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.4); }
 .ls-next + .ls-next { margin-top: 0; }
 .ls-next .ls-k,
 .ls-next .ls-v { color: #ff5555; text-shadow: 2px 2px 0 #3f1515; }
@@ -4395,17 +4402,17 @@ body.lava-mode #tc-swap { display: none !important; }
    min-width of 100%: it wraps to the sidebar's width and never widens it */
 .ls-hint,
 .ls-legend { box-sizing: border-box; width: 0; min-width: 100%; font-size: 11px; line-height: 1.25; color: #bdbdbd; text-shadow: 1px 1px 0 #2a2a2a; white-space: normal; }
-.ls-hint { padding: 0 10px 2px 33px; }
+.ls-hint { padding: 0 8px 2px 28px; }
 .ls-hint[hidden] { display: none; }
+/* (the user, 2026-12-15: smaller) in a round only a warning's line ("Too close: build up!"); the lobby keeps
+   them all, and how points are won */
+.lava-side:not(.ls-lobby) .ls-hint,
+.lava-side:not(.ls-lobby) .ls-legend { display: none; }
+.lava-side:not(.ls-lobby) .ls-row.ls-out + .ls-hint:not([hidden]) { display: block; }
 /* under a red band: the same band, the row's lower edge moved under the line */
 .ls-hint-next { background: rgba(150, 22, 10, 0.4); color: #ffb4a8; text-shadow: 1px 1px 0 #3f1515; box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.4); }
 .ls-next.has-hint { padding-bottom: 0; box-shadow: inset 0 1px 0 rgba(255, 85, 85, 0.3); }
 .ls-hint-next + .ls-next { margin-top: 2px; }
-/* over the board: what its columns are (the place, the name, the points) */
-.ls-head { display: flex; align-items: center; gap: 6px; margin: 0 6px 1px; padding: 0 4px 1px; font-size: 10px; letter-spacing: 0.08em; color: #9a9a9a; text-shadow: 1px 1px 0 #2a2a2a; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
-.ls-head i { flex: none; width: 15px; font-style: normal; text-align: center; }
-.ls-head span { flex: 1; }
-.ls-head b { margin-left: 8px; font-weight: normal; }
 /* your own row's tag */
 .ls-you { flex: none; padding: 0 3px; font-size: 0.7em; font-style: normal; letter-spacing: 0.06em; color: #2a2a00; text-shadow: none; background: #ffff55; border: 1px solid #000; }
 /* under POINTS: how they are won */
@@ -4448,29 +4455,34 @@ body.lava-mode #tc-swap { display: none !important; }
 .lava-count.tick-b .lc-num { animation: lava-count-b 0.55s cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes lava-count-a { 0% { transform: scale(var(--pop)); } 100% { transform: none; } }
 @keyframes lava-count-b { 0% { transform: scale(var(--pop)); } 100% { transform: none; } }
-/* a phone held upright: under the corner buttons and the sidebar (six names long), over the player's head */
+/* a phone held upright: under the corner buttons, the sidebar and the chat's lines, over the player's head */
 body.mobile.portrait .lava-count { top: 40%; }
 /* short screens (a phone on its side): one row, small enough to stay over the banners */
 @media (max-height: 520px) {
   .lava-count { flex-direction: row; gap: 10px; padding: 2px 16px 3px; top: calc(6px + env(safe-area-inset-top, 0px)); }
   .lc-num { font-size: 34px; min-width: 1.2em; }
   .lc-sub { display: none; }
+  /* a phone on its side: under the chat's lines (the top left is the platform's logos', the top right the
+     sidebar card's and the corner buttons') */
+  body.mobile .lava-count { top: calc(120px + var(--safe-t)); }
 }
 /* POINTS: a darker band across the board, the title between two dashed gold lines */
-.ls-title { display: flex; align-items: center; gap: 7px; margin: 6px 0 3px; padding: 2px 10px 1px; background: rgba(0, 0, 0, 0.38); color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; font-size: 13px; letter-spacing: 0.12em; }
+.ls-title { display: flex; align-items: center; gap: 7px; margin: 5px 0 2px; padding: 1px 8px 0; background: rgba(0, 0, 0, 0.38); color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; font-size: 11px; letter-spacing: 0.12em; }
 .ls-title::before,
 .ls-title::after { content: ''; flex: 1; height: 2px; background: repeating-linear-gradient(90deg, #ffaa00 0 4px, transparent 4px 6px); }
-.ls-board { margin: 0; padding: 0 6px; list-style: none; font-size: 13px; }
+.ls-board { margin: 0; padding: 0 5px; list-style: none; font-size: 13px; }
 .ls-board li { display: flex; align-items: center; gap: 6px; padding: 1px 4px; }
 .ls-board li span { flex: 0 1 auto; min-width: 0; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ls-board li b { margin-left: auto; padding-left: 8px; font-weight: normal; color: #ffff55; text-shadow: 2px 2px 0 #3f3f15; font-variant-numeric: tabular-nums; }
 /* the place: a little block, gold, silver and bronze for the top three */
-.ls-rank { flex: none; width: 15px; height: 15px; line-height: 15px; font-size: 10px; font-style: normal; text-align: center; color: #fff; text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6); background: #6b6b6b; border: 1px solid #000; box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.35), inset -1px -1px 0 rgba(0, 0, 0, 0.35); }
+.ls-rank { flex: none; width: 14px; height: 14px; line-height: 14px; font-size: 10px; font-style: normal; text-align: center; color: #fff; text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6); background: #6b6b6b; border: 1px solid #000; box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.35), inset -1px -1px 0 rgba(0, 0, 0, 0.35); }
 .ls-rank.r1 { background: #e0a91a; }
 .ls-rank.r2 { background: #a3afb8; }
 .ls-rank.r3 { background: #b3652e; }
 /* your own row lit, with a gold edge; those out greyed and struck through */
 .ls-board li.me { background: rgba(255, 255, 255, 0.12); box-shadow: inset 2px 0 0 #ffff55; }
+/* your place, further down than the first two: a dotted line over it (places skipped) */
+.ls-board li.gap { margin-top: 2px; border-top: 1px dashed rgba(255, 255, 255, 0.3); }
 .ls-board li.out { opacity: 0.7; }
 .ls-board li.out span { color: #9a9a9a; text-shadow: 2px 2px 0 #2a2a2a; text-decoration: line-through; }
 .ls-board li.out b { color: #9a9a9a; text-shadow: 2px 2px 0 #2a2a2a; }
@@ -4577,25 +4589,88 @@ body.mobile .lw-sub { display: none; }
 body.mobile .lava-late { bottom: auto; top: 40%; }
 .death .death-sub.hidden { display: none; }
 
-body.mobile .lava-side { font-size: 12px; min-width: 140px; padding: 0 0 5px; top: calc(56px + env(safe-area-inset-top, 0px)); }
-body.mobile .ls-row { gap: 5px; padding-inline: 7px; }
-body.mobile .ls-ico { width: 12px; height: 12px; }
-body.mobile .ls-rank { width: 12px; height: 12px; line-height: 12px; font-size: 8px; }
-/* a phone held upright: the top right is the corner buttons' (three rows of them), so the sidebar is top
-   left, under the platform's logo, over the lobby's countdown (30% down) */
-body.mobile.portrait .lava-side { right: auto; left: calc(8px + env(safe-area-inset-left, 0px)); max-width: 46vw; }
-body.mobile .ls-board { font-size: 11px; }
+/* a phone (the user, 2026-12-15: "mobile walata lassana ui ekak"): the sidebar is a small card. Big, on the
+   right, it sat over the action buttons, the hotbar's end and the hunger bar of a phone held sideways, and
+   took half the width of one held upright. Only what matters mid-fight: the rows (the small line only under
+   a warning: "Too close: build up!"), and of the points the first two and you (lava/index.ts BOARD_TOP).
+   Never in the top left corner: the platform's logos are there (the user, 2026-12-15), about 52 px tall.
+   Upright it sits under them on the left; sideways in the top right corner, over the action buttons, with
+   the corner buttons to its left (below). */
+body.mobile .lava-side {
+  top: calc(8px + var(--safe-t));
+  left: calc(8px + var(--safe-l));
+  right: auto;
+  min-width: 0;
+  width: max-content;
+  max-width: min(46vw, 214px);
+  padding: 0 0 4px;
+  font-size: 11px;
+  line-height: 1.3;
+  text-shadow: 1px 1px 0 #3f3f3f;
+}
+body.mobile .lava-side::before { height: 4px; margin-bottom: 3px; }
+body.mobile .ls-row { gap: 5px; padding: 0 7px; }
+body.mobile .ls-ico { width: 11px; height: 11px; }
+body.mobile .ls-next { margin-top: 2px; padding-block: 1px; }
 body.mobile .ls-hint,
-body.mobile .ls-legend { font-size: 9.5px; }
-body.mobile .ls-hint { padding: 0 7px 2px 24px; }
-body.mobile .ls-legend { padding-inline: 7px; }
-body.mobile .ls-head { font-size: 8.5px; }
-body.mobile .ls-head i { width: 12px; }
-/* a phone held upright, in the lobby: no small lines (the big countdown sits just under the sidebar) */
-body.mobile.portrait .ls-lobby .ls-hint,
-body.mobile.portrait .ls-lobby .ls-legend { display: none; }
-body.mobile .ls-title { padding-inline: 7px; }
+body.mobile .ls-legend { display: none; }
+body.mobile .ls-row.ls-out + .ls-hint:not([hidden]) { display: block; }
+body.mobile .ls-hint { padding: 0 7px 2px 23px; font-size: 9.5px; }
+body.mobile .ls-title { margin: 4px 0 2px; padding: 1px 7px 0; font-size: 10px; }
+body.mobile .ls-board { padding: 0 4px; font-size: 11px; }
+body.mobile .ls-board li { gap: 5px; padding: 0 3px; }
+body.mobile .ls-board li span { max-width: 96px; }
+body.mobile .ls-board li b { padding-left: 6px; }
+body.mobile .ls-rank { width: 11px; height: 11px; line-height: 11px; font-size: 8px; }
+/* upright: under the platform's logo and tools (Boxity draws them in the top left, about 52 px tall), as wide
+   as the corner buttons let it be ("Fighting starts in 1:34" in full) */
+body.mobile.portrait .lava-side { top: calc(56px + var(--safe-t)); max-width: min(56vw, 214px); }
+/* ... and those buttons at the top too, two to a row: a match has no minimap (above) to sit under (this rule
+   only outranks the minimap's own one by coming after it) */
+body.mobile.portrait.lava-mode:not(.oneblock):not(.realm-cinder):not(.realm-drift):has(> .minimap) .tc-top { top: calc(56px + var(--safe-t)); }
+/* sideways: the top right corner, one width always (the corner buttons beside it stay put) */
+body.mobile:not(.portrait) { --card-w: 200px; }
+body.mobile:not(.portrait) .lava-side { left: auto; right: calc(8px + var(--safe-r)); width: var(--card-w); max-width: none; }
+/* no points yet (the first lobby): no POINTS line over nothing */
+body.mobile .lava-side:has(> .ls-board:empty) > .ls-title { display: none; }
+/* the pause menu sideways: its buttons start under the platform's logos (they reached in from the left) */
+body.mobile:not(.portrait) > .menu:not(.start) { padding-top: calc(60px + var(--safe-t)); }
+/* an inventory, chest or crafting panel open: the card makes way (ui/index.ts sets .inv-open) */
+body.mobile .lava-ui.inv-open .lava-side { display: none; }
+/* the pause menu or Options open (the user, 2026-12-15: the card lay over Resume): the match's whole HUD and
+   the chat's passing lines make way, on every screen (they sit over the menu, z-index 1). Only the body's own
+   children are looked at (see .touch-ui above). */
+body:has(> .menu:not(.hidden), > .options:not(.hidden)) > .lava-ui,
+body:has(> .menu:not(.hidden), > .options:not(.hidden)) > .chat:not(.open) { display: none; }
+/* sideways the corner buttons sit left of the card (they made room for a minimap a match has none of) */
+body.mobile.lava-mode:not(.portrait):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) .tc-top { right: calc(18px + var(--safe-r) + var(--card-w)); }
+/* the chat (the kills, who fell in) never over the card or the logos (the user, 2026-12-15): sideways on the
+   left under the logos, upright under the card. A few lines only, the newest at the bottom. lava/index.ts
+   measures the card into --side-b. */
+body.mobile.lava-mode .chat {
+  top: calc(56px + var(--safe-t));
+  left: calc(8px + var(--safe-l));
+  width: min(340px, calc(100vw - var(--card-w, 200px) - 40px - var(--safe-l) - var(--safe-r)));
+}
+body.mobile.lava-mode .chat-log { max-height: calc(3 * (1.3em + 2px)); }
+body.mobile.portrait.lava-mode .chat {
+  top: calc(var(--side-b, 200px) + 6px);
+  left: calc(8px + var(--safe-l));
+  width: min(360px, calc(100vw - 16px));
+}
+/* (typing: the last lines as before) */
+body.mobile.lava-mode .chat.open .chat-log { max-height: 30vh; }
 @media (max-height: 520px) { .lava-side { font-size: 12px; min-width: 140px; } .ls-ico { width: 12px; height: 12px; } .lava-banner { top: 14%; } }
+/* the round's big words (ROUND 1, FIGHT!) on a phone, never over the card or the chat: sideways in the
+   middle under the chat's lines, as wide as the card leaves room for; upright in the middle of the screen,
+   under them both. The small line wraps. */
+body.mobile:not(.portrait) .lava-banner {
+  top: calc(120px + var(--safe-t));
+  width: max-content;
+  max-width: calc(100vw - 2 * (var(--card-w) + 24px + var(--safe-r)));
+  white-space: normal;
+}
+body.mobile.portrait .lava-banner { top: 45%; width: calc(100vw - 32px); white-space: normal; }
 
 /* Quick Craft (ui/inventory, sim/quickcraft.ts): on top of the inventory screen, only in a match. Four
    stone buttons (crafting table, pickaxe, axe, sword): the item, its name, its recipe as small pictures */
@@ -4685,5 +4760,28 @@ body.lava-mode .quick-craft { display: block; }
   .inv-close svg {
     width: 22px;
     height: 22px;
+  }
+  /* (2026-12-15) where there is room beside the panel (a phone held sideways) or above it (upright), the
+     button hangs outside its top right corner, red, in the corner buttons' old place: it covers nothing of the
+     panel, and stays about 44 px whatever the panel's scale (ui/layout.ts fitScreens picks the place) */
+  .inv-screen.close-right .inv-close,
+  .inv-screen.close-top .inv-close {
+    color: #ffffff;
+    background: #b8433a;
+    border-color: #e07a70 #6e1f19 #6e1f19 #e07a70;
+    box-shadow: 0 0 0 2px #000000;
+    transform: scale(calc(0.96 / var(--fit, 1)));
+  }
+  .inv-screen.close-right .inv-close {
+    top: -3px;
+    right: auto;
+    left: calc(100% + 12px);
+    transform-origin: 0 0;
+  }
+  .inv-screen.close-top .inv-close {
+    top: auto;
+    bottom: calc(100% + 12px);
+    right: -3px;
+    transform-origin: 100% 100%;
   }
 }

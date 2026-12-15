@@ -4,6 +4,8 @@ import { isMobile } from '../utils'
 const HOTBAR = 558
 /** room the thumbstick / the buttons take at each side in landscape, at button scale 1 (px) */
 const SIDE = 184
+/** room beside or above a panel that takes its close button out there (a finger's: about 44 px, a gap, a margin) */
+const CLOSE_ROOM = 64
 
 /**
  * Fits the HUD to the screen: `--k` scales the hotbar, hearts and hunger so they always fit (never
@@ -58,12 +60,24 @@ export const fitLayout = () => {
  * one shrinks to fit (`--fit`), measured whenever it opens or changes size (never per frame).
  */
 const fitScreens = () => {
+  const coarse = window.matchMedia('(pointer: coarse)')
   const fit = (el: HTMLElement) => {
     const w = el.offsetWidth
     const h = el.offsetHeight
     if (!w || !h) return
-    const s = Math.min(1, (window.innerWidth - 12) / w, (window.innerHeight - 12) / h).toFixed(3)
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const scale = Math.min(1, (vw - 12) / w, (vh - 12) / h)
+    const s = scale.toFixed(3)
     el.style.setProperty('--fit', s)
+    // a finger's close button (style.css .inv-close): outside the panel where there is room for it, beside its
+    // top right corner or above it, so it covers no slot. (The panel's size does not change with the place:
+    // no measuring loop.)
+    if (coarse.matches) {
+      const side = (vw - w * scale) / 2 >= CLOSE_ROOM
+      el.classList.toggle('close-right', side)
+      el.classList.toggle('close-top', !side && (vh - h * scale) / 2 >= CLOSE_ROOM)
+    }
     // the item being carried by the finger / mouse matches the slots
     document.documentElement.style.setProperty('--fit', s)
   }

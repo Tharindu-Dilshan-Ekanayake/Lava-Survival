@@ -64,7 +64,7 @@ is only the pause menu now.
   middle, "ROUND n STARTS IN", the seconds in big digits that pop each second (red, bigger, and a rising
   tick in the last five) and how many players are in (`showCount` in `client/src/lava/index.ts`,
   `.lava-count` in `style.css`; the DOM changes once a second). On a phone held upright it sits under
-  the corner buttons and the sidebar (40% down: under a lobby sidebar six names long), on a short
+  the corner buttons, the sidebar and the chat's lines (40% down), on a short
   screen it is one small row.
 - **Bots** (the user, 2026-12-14: a round with fewer than 6 players gets bots to make up 6, so one player
   plays with 5 bots; 6 players or more, no bots; and easy, not hard; `server/src/rooms/lavaBots.ts`,
@@ -165,17 +165,41 @@ is only the pause menu now.
   picture (flame, clock, heart, sword, star, target, flag, player, hourglass; drawn once into tiny
   canvases, nothing loaded), the words and the value on the right; the next event and the zone on red
   bands (LOOT as a gold tag; flashing while outside the zone); POINTS between dashed gold lines, places
-  on gold, silver and bronze blocks, your own row lit. Rows are made once and each part is set only
+  on gold and silver blocks, your own row lit. Rows are made once and each part is set only
   when it changes (5 times a second at most). In words anyone gets (the user, 2026-12-14: clear to
   everyone): "Lava rises in", then "Lava below: 12 blocks" (how far under you, flashing with "Too close:
   build up!" at 3 or less, "Lava height" when you are not on the island), "Round time", "Players alive",
   "Fighting starts in", "Bounty in", "Double points", "Hot zone in", "Final flood in", "Red zone closes
-  in"; under each a small line saying what it means ("The leader gets marked: kill them for +3", "Stay
-  inside the white wall"...; `NEXT_SAY`, `ZONE_SAY`; it never widens the sidebar). Under POINTS how they
-  are won (Kill +1, Bounty +3, Hot zone +1, Win +5), the columns named (# PLAYER POINTS) and a YOU tag on
-  your row. On a phone held upright, the lobby's sidebar leaves out the small lines (the countdown is
-  under it). In a match the phone controls have no map button and no swap-hands button (the user,
-  2026-12-14).
+  in". The lobby puts a small line under its rows saying what they mean, and under POINTS how points
+  are won (Kill +1, Bounty +3, Hot zone +1, Win +5). In a round only a warning keeps its small line
+  ("Too close: build up!", "Jump out and build up, now!"; `NEXT_SAY`, `ZONE_SAY`; it never widens the
+  sidebar). Smaller since the user asked, 2026-12-15:
+  - the board shows the round's first two, then you at your own place with a YOU tag (`BOARD_TOP`; a
+    dotted line over your row when places are skipped). It no longer lists everyone, or names its columns;
+  - when the round is over, only "Round over" and "Back to the lobby in 0:09" (the lava's 0 blocks and a
+    round time of 0:00 said nothing);
+  - while the pause menu or Options is open, the whole match HUD and the chat's passing lines make way
+    (they sat over the menu's buttons).
+
+  In a match the phone controls have no map button and no swap-hands button (the user, 2026-12-14).
+- **On a phone** (the user, 2026-12-15: a nice phone UI) the sidebar is a small card. Big, on the right,
+  it covered the action buttons, the end of the hotbar and the hunger bar of a phone held sideways, and
+  half the width of one held upright. The card keeps the rows and the board as above, smaller; the
+  lobby's small lines and the legend are left out, and so is POINTS while nobody has any.
+  **Nothing goes in the top left corner** (the user, 2026-12-15): the platform's logos are there, about
+  52 px tall.
+  - Upright the card sits under the logos on the left (56 px down), as wide as the corner buttons allow,
+    and those buttons go up to the top (a match has no minimap).
+  - Sideways it is in the top right corner, 200 px wide, over the action buttons, with the corner
+    buttons to its left (they no longer leave room for the minimap).
+  - Nothing lies over the card (a kill line sat on it). The chat's lines (kills, falls) go under the
+    logos on the left sideways, and under the card upright (`lava/index.ts` measures where the card ends
+    into `--side-b`). Three lines at most, the newest at the bottom; typing shows more.
+  - The round's big words (ROUND 1, FIGHT!) and, on a short screen, the lobby's countdown go in the
+    middle under the chat's lines sideways (120 px down, never as wide as the card); upright, in the
+    middle of the screen. Their small line wraps.
+  - Sideways the pause menu's buttons start 60 px down, under the logos.
+  - While an inventory, chest or crafting panel is open, the card makes way.
 - **Riches** (the user, 2026-12-14: everything quick to find and easy to mine):
   the island's own stone is mostly under where the lava starts (and its gold and diamonds far deeper),
   so as each round starts the server puts the island's riches in (`server/src/rooms/lavaOres.ts`,
@@ -620,8 +644,15 @@ All original or everyday names, every texture painted in code.
 - **Closing a screen** (the user, 2026-12-14: on the PC and the phone): every inventory-style screen
   (inventory, chest, backpack, machines, furnace, alembic, stonecutter, trader, the work stations) has a
   close button in its top right corner, bevelled like the panel and red under the pointer (`.inv-close`,
-  made in `client/src/ui/index.ts`); it closes them as Escape does. On a touch screen it is bigger and
-  the panel a little taller at the top, so it covers no slot. Escape, E and the touch bar's close still work.
+  made in `client/src/ui/index.ts`); it closes them as Escape does. On a touch screen it is bigger
+  (about 44 px at any panel scale) and red. It hangs outside the panel where there is room
+  (`fitScreens` in `client/src/ui/layout.ts`):
+  - beside the panel's top right corner on a phone held sideways;
+  - above that corner on a phone held upright;
+  - inside the corner otherwise, with the panel a little taller at the top so it covers no slot.
+
+  The phone's corner buttons (chat, the old close) are hidden while a panel is open: they sat on its
+  slots and on Quick Craft (2026-12-15). Escape and E still work.
 - **Armour**: helmet, chestplate, leggings and boots in leather, copper, gold, bronze, iron, ruby
   and diamond (full sets 7 to 20 points; ruby and diamond add toughness against big hits). Wear it
   from the inventory screen (slots left of the crafting grid), shift-click, or right-click it in
@@ -716,7 +747,12 @@ held from just under the screen, never floating with a gap round it (the user, 2
 a computer it stays right of the hotbar; on a phone upright it comes up from behind the hotbar.
 It is the selected item: blocks as a small cube with their faces, tools, food and plants as a
 pixel sprite with depth, gripped in the fist: a tool by the end of its handle (head up and forward),
-a torch or plant by its foot, a shield by its middle. Mining, placing, using or hitting strike with
+a torch or plant by its foot. A **shield** has a pose of its own (the user, 2026-12-15: "guard eka
+lassanata"; `HAND_POSE.shield`): upright in the lower corner, its face to the front, turned a little
+away from the middle so its edge shows its thickness, with only its top part in view. That is the lower
+left in the off hand and, mirrored, the lower right in the main hand. Raised to block, it comes in and
+up and turns to face the front, covering the lower side of the view like a guard. (It had the tool's
+pose: lying on its side across the corner, a big slab.) Mining, placing, using or hitting strike with
 it: fast out and slow back (0.3 s), the arm reaching in and up towards the crosshair while the item
 pitches forward about the fist, then a small dip on the way back; holding the button keeps striking.
 It dips when the item changes, bobs when walking, lags a little behind the view, and is lit like the
@@ -1406,8 +1442,8 @@ island out of what comes.
   - the thumb on **Attack** or **Use** looks as well: drag it (past a few pixels) and the view turns
     while the button stays held, so mining, fighting and building aim with one thumb. The other
     thumb can still drag the world to look;
-  - map, inventory and menu at the top. While an inventory, chest or machine screen is open only a
-    close button stays.
+  - map, inventory and menu at the top. While an inventory, chest or machine screen is open they are
+    hidden: the panel's own close button closes it.
   - messages (tips, "inventory full"...) wrap inside the screen and show higher up, 28 % down the
     screen (in portrait never above the minimap's bottom), on a dark pill: above the hotbar, as on a
     computer, a long one ran off both edges over Jump and Sneak.
@@ -2249,9 +2285,23 @@ Boxity scales an idle game to zero pods. Then the HTTP API answers 503 ("game ba
 (scaled to zero, starting, or not deployed)", without CORS headers, so the browser only sees a failed
 fetch) and does **not** start a pod; only the matchmaker does (`resolveEndpoint`, which answers
 `cold: true`). So an API call that cannot reach the server (or gets 502 / 503 / 504) wakes the backend
-once through the matchmaker, then tries again up to 3 times 1.5 s apart (`wakeBackend` in
+once through the matchmaker, then tries again up to 4 times 1.5 s apart (`wakeBackend` in
 `client/src/network/api.ts`; at most one wake every 10 s). Without it the loading screen said "Could not
 reach the server: trying again..." for ever.
+
+A cold start takes about **31 s** (measured 2026-12-15 on the dev channel: the matchmaker answered after
+30.8 s). The server itself is up 1.3 s after it starts; the rest is the platform starting the pod. The
+game does three things about it:
+- **The wake starts at the page's first byte.** An inline script in `client/index.html` makes the
+  matchmaker's play call (`window.__wake`) on hosted pages only. The game's code and pictures download
+  meanwhile, and the first failed API call waits for this same call instead of making another.
+- **One calm wait.** The wait for the wake is up to 50 s (it was 15 s). At 15 s the game gave up, said
+  "Could not reach the server" in red and started again, so a cold start took about a minute.
+- **The loading screen says what is happening.** While the server wakes it reads "Starting the server:
+  about 25 s", counting down, and the bar creeps on from 50% towards 80% (`showWake` in
+  `client/src/ui/index.ts`, told by `wakeWatch`). It is not red.
+
+A pod that is already up answers the early call at once, so a warm start does not wait.
 
 1. **Server image.** `server/Dockerfile` builds the game server (node 24 alpine, runs as
    the non-root `node` user, node is PID 1 so SIGTERM reaches it). The workflow pushes it to

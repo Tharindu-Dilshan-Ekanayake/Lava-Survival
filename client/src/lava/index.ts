@@ -20,6 +20,7 @@ import {
   POINTS_KILL,
   POINTS_WIN,
   ZONE_X0,
+  END_SECONDS,
   PHASE_END,
   PHASE_LOBBY,
   PHASE_ROUND,
@@ -461,7 +462,6 @@ export default class LavaMode {
         <div class="ls-lines"></div>
         <div class="ls-title"><span>POINTS</span></div>
         <div class="ls-legend">${POINTS_LEGEND}</div>
-        <div class="ls-head"><i>#</i><span>PLAYER</span><b>POINTS</b></div>
         <ol class="ls-board"></ol>
       </div>
       <div class="lava-count hidden"><div class="lc-title"></div><div class="lc-num"></div><div class="lc-sub"></div></div>
@@ -509,6 +509,14 @@ export default class LavaMode {
       })
     }
     this.board = this.root.querySelector('.ls-board')!
+    // where the card ends, for what sits under it (an upright phone's chat: style.css --side-b). Measured
+    // only when its size changes or the screen turns; a hidden card keeps the last place.
+    const side = this.root.querySelector<HTMLElement>('.lava-side')!
+    const place = () => {
+      if (side.offsetWidth) document.documentElement.style.setProperty('--side-b', `${side.offsetTop + side.offsetHeight}px`)
+    }
+    new ResizeObserver(place).observe(side)
+    window.addEventListener('resize', place)
     this.banner = this.root.querySelector('.lava-banner')!
     this.count = this.root.querySelector('.lava-count')!
     this.countTitle = this.count.querySelector('.lc-title')!
@@ -1126,21 +1134,26 @@ export default class LavaMode {
       if (ls.clock < 0) this.sideRow(2, 'hourglass', '', 'Waiting for players...', '', 'ls-wait')
       else this.sideRow(2, 'hourglass', '', 'Round starts in', clockText(this.clock + 0.99), 'ls-soon', 'Then everyone goes to the lava island')
       shown = 3
+    } else if (!round) {
+      // the results: only that, and when everyone goes back (the user, 2026-12-15: smaller; the lava's 0 blocks
+      // and a round time of 0:00 said nothing). The board under it says who won.
+      this.sideRow(0, 'flag', '', 'Round over', '', 'ls-next')
+      this.sideRow(1, 'hourglass', '', 'Back to the lobby in', clockText(Math.max(0, END_SECONDS - t) + 0.99), '')
+      shown = 2
     } else {
       // (the user, 2026-12-14: clear to everyone) the lava as how far under you it is, while you play
       const over = Math.floor(b.y - level)
-      if (round && t < LAVA_START) this.sideRow(0, 'lava', '', 'Lava rises in', clockText(LAVA_START - t + 0.99), 'ls-lava', 'Collect blocks: build up to stay above it')
+      if (t < LAVA_START) this.sideRow(0, 'lava', '', 'Lava rises in', clockText(LAVA_START - t + 0.99), 'ls-lava', 'Collect blocks: build up to stay above it')
       else if (here && !this.control.survival.dead) {
         if (b.y < level) this.sideRow(0, 'lava', '', 'IN THE LAVA!', '', 'ls-lava ls-out', 'Jump out and build up, now!')
         else this.sideRow(0, 'lava', '', 'Lava below', over === 1 ? '1 block' : `${over} blocks`, over <= 3 ? 'ls-lava ls-out' : 'ls-lava', over <= 3 ? 'Too close: build up!' : '')
       } else this.sideRow(0, 'lava', '', 'Lava height', `${Math.max(0, Math.floor(level - ls.base))} blocks`, 'ls-lava')
-      this.sideRow(1, 'clock', '', 'Round time', clockText(round ? t : 0), '')
+      this.sideRow(1, 'clock', '', 'Round time', clockText(t), '')
       this.sideRow(2, 'heart', '', 'Players alive', String(ls.alive), '', 'Be the last one standing to win')
       // the round's next event in red (LOOT as a tag while fighting is off), then the zone's, flashing while
       // outside it; each with what it means under it
-      const next = round ? timelineLine(t) : null
-      if (!round) this.sideRow(3, 'flag', '', 'Round over', '', 'ls-next')
-      else if (!next) this.sideRow(3, 'lava', '', 'FINAL FLOOD!', '', 'ls-next ls-out', 'The lava floods up: build as high as you can!')
+      const next = timelineLine(t)
+      if (!next) this.sideRow(3, 'lava', '', 'FINAL FLOOD!', '', 'ls-next ls-out', 'The lava floods up: build as high as you can!')
       else {
         const say = NEXT_SAY[next.label]
         const icon = next.label.startsWith('x2') ? 'star' : next.label.startsWith('Hot') || next.label.startsWith('Final') ? 'lava' : 'sword'
@@ -1148,7 +1161,7 @@ export default class LavaMode {
         else this.sideRow(3, icon, '', next.label, clockText(next.left + 0.99), 'ls-next')
       }
       shown = 4
-      const z = round ? zoneLine(t) : null
+      const z = zoneLine(t)
       if (z) {
         if (this.outside) this.sideRow(4, 'zone', '', 'OUTSIDE THE ZONE!', '', 'ls-next ls-zone ls-out', 'It hurts here: run inside the white wall!')
         else {
@@ -1171,15 +1184,18 @@ export default class LavaMode {
       } catch {
         rows = []
       }
-      // the top three on gold, silver and bronze; your own row lit
+      // (the user, 2026-12-15: not everyone's points) the round's first two on gold and silver, then you, lit,
+      // at your own place (after a dotted line when places are skipped)
       const p = this.room?.state?.players?.get(this.room.sessionId)
       const me = p ? (p.displayName || p.username || '').trim() || 'Player' : ''
-      this.board.innerHTML = rows
-        .map(
-          ([name, pts, alive], i) =>
-            `<li class="${alive ? '' : 'out'}${name === me ? ' me' : ''}"><i class="ls-rank r${i + 1}">${i + 1}</i><span>${escapeHtml(name)}</span>${name === me ? '<em class="ls-you">YOU</em>' : ''}<b>${pts}</b></li>`
-        )
-        .join('')
+      let html = ''
+      for (let i = 0; i < rows.length; i++) {
+        const [name, pts, alive] = rows[i]
+        const mine = name === me
+        if (i >= BOARD_TOP && !mine) continue
+        html += `<li class="${alive ? '' : 'out'}${mine ? ' me' : ''}${mine && i > BOARD_TOP ? ' gap' : ''}"><i class="ls-rank r${i + 1}">${i + 1}</i><span>${escapeHtml(name)}</span>${mine ? '<em class="ls-you">YOU</em>' : ''}<b>${pts}</b></li>`
+      }
+      this.board.innerHTML = html
     }
   }
 
@@ -1383,6 +1399,8 @@ export default class LavaMode {
 
 /** the sidebar's rows at most: the lava, the time, who is alive, the next event, the zone */
 const SIDE_ROWS = 5
+/** the board's places shown above your own (the user, 2026-12-15: the first two, then you) */
+const BOARD_TOP = 2
 interface SideRow {
   el: HTMLElement
   ico: HTMLElement
