@@ -75,6 +75,14 @@ export const bowPower = (seconds: number) => {
 export const ARROW_SPEED = 80
 export const ARROW_GRAVITY = 12
 export const ARROW_DRAG = 0.996
+/**
+ * a bow's arrow from a short draw still flies at least this share of full speed (the user, 2026-12-14:
+ * arrows went only a little way: half a second drawn, 7 blocks): drawn 0.4 s it flies 24 blocks, full 41
+ * (a level shot from the eye). Its blow is still the draw's (arrowDamage)
+ */
+export const ARROW_LEAST_FLIGHT = 0.4
+/** the share of full speed a bow's arrow flies at, from its draw (0..1) */
+export const arrowFlight = (power: number) => ARROW_LEAST_FLIGHT + (1 - ARROW_LEAST_FLIGHT) * Math.max(0, Math.min(1, power))
 /** a thrown egg or splash potion (at its own power) flies as arrows once did */
 export const THROW_SPEED = 55
 export const THROW_GRAVITY = 20
@@ -83,11 +91,13 @@ export const arrowDamage = (power: number, random: () => number) => Math.ceil(po
 
 /** the most an arrow moves between two looks for what it hits (blocks) */
 const TRACE_STRIDE = 0.25
+/** the longest an arrow flies (1/60 s steps: 6 s; 3 s stopped a shot aimed high in the air) */
+const TRACE_STEPS = 360
 
 export type ArrowPath = { hit: 'block' | 'mob' | 'none'; x: number; y: number; z: number; t: number; mobId: number }
 /**
  * Trace an arrow from (x, y, z) along the unit direction (dx, dy, dz) at `power`: steps of 1/60 s
- * with gravity and drag, up to 3 s. Stops in a solid block or in a mob's box (one walking on as it flies,
+ * with gravity and drag, up to 6 s or out below the world. Stops in a solid block or in a mob's box (one walking on as it flies,
  * vx vz blocks a second: a player, as the shooter saw them moving), looked for every
  * TRACE_STRIDE along the way (a step at full draw is 1.3 blocks: more than a body is deep, or a wall).
  * Runs once per shot (never per frame), on the server. A thrown thing passes its own speed and
@@ -112,7 +122,8 @@ export const traceArrow = (
   let vz = dz * speed * power
   const step = 1 / 60
   const list = [...mobs]
-  for (let i = 1; i <= 180; i++) {
+  let flown = 0
+  for (let i = 1; i <= TRACE_STEPS && y >= 0; i++) {
     const sx = vx * step
     const sy = vy * step
     const sz = vz * step
@@ -144,11 +155,12 @@ export const traceArrow = (
     x += sx
     y += sy
     z += sz
+    flown = i * step
     vy -= gravity * step
     vx *= ARROW_DRAG
     vy *= ARROW_DRAG
     vz *= ARROW_DRAG
   }
-  Object.assign(out, { hit: 'none', x, y, z, t: 3, mobId: -1 })
+  Object.assign(out, { hit: 'none', x, y, z, t: flown, mobId: -1 })
   return out
 }

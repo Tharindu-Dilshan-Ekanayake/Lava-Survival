@@ -16,6 +16,26 @@
     <script>window.__sdkLoad = new Promise(function (done) { window.__sdkLoaded = done })</script>
     <script async src="https://sdk.bloxity.io/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
     <!--
+      Boxity scales a quiet game to zero pods, and a pod takes about 30 s to start (measured 2026-12-15; the
+      server itself is up in about 1 s of that). So the server is woken here, at the page's first byte, while
+      the game's code and pictures download, instead of after them. The matchmaker's play call is what starts
+      a pod (the server's own address only answers 503 then) and it answers once the pod is up; the browser
+      sends this page's address, so each channel wakes its own server. src/network/api.ts waits for this same
+      call (window.__wake) instead of making another. Hosted pages only (lava-survival = HOSTING_ID).
+    -->
+    <script>
+      (function () {
+        if (!/^lava-survival(\.[a-z0-9-]+)?\.play\.bloxity\.io$/i.test(location.hostname) || !window.fetch) return
+        var at = Date.now()
+        window.__wake = {
+          at: at,
+          done: fetch('https://play.bloxity.io/v1/play/lava-survival', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+            .then(function (r) { return r.json() })
+            .then(function (j) { return { cold: !!(j && j.cold), ms: Date.now() - at } }, function () { return null })
+        }
+      })()
+    </script>
+    <!--
       the loading screen: styled from the first byte (the game's stylesheet comes with its script). It stays
       from opening the game until the player stands in the lobby (there is no title screen): src/boot.ts
       while the code starts, then src/ui/enterScreen.ts (finding and joining a lobby, the land coming in; a

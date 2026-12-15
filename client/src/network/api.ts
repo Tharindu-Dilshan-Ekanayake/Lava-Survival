@@ -18,8 +18,20 @@ export const localServerUrl = () => {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:2567`
 }
 
-/** base URL of the game server's HTTP API */
-export const apiBase = () => (HOSTING_ID ? `https://${HOSTING_ID}.host.bloxity.io` : localServerUrl().replace(/^ws/, 'http'))
+/**
+ * The channel this page was served for, as a host part ('.dev'), or '' (prod). Boxity serves a channel's
+ * page at <id>.<channel>.play.bloxity.io (prod: <id>.play.bloxity.io) and that channel's server's HTTP at
+ * <id>.<channel>.host.bloxity.io; the matchmaker sends the game socket by the page's address the same
+ * way. (2026-12-14: the dev page called prod's server, and while prod was scaled to zero it never got
+ * past loading.) The platform tells the game nothing else of its channel (BLOXITY_ENV is the platform's).
+ */
+const channelHost = () => {
+  const m = /^([a-z0-9-]+)\.([a-z0-9-]+)\.play\.bloxity\.io$/i.exec(location.hostname)
+  return m && m[1].toLowerCase() === HOSTING_ID ? `.${m[2].toLowerCase()}` : ''
+}
+
+/** base URL of the game server's HTTP API: hosted, the server of this page's channel */
+export const apiBase = () => (HOSTING_ID ? `https://${HOSTING_ID}${channelHost()}.host.bloxity.io` : localServerUrl().replace(/^ws/, 'http'))
 
 /** a world as everyone sees it */
 export type WorldInfo = { worldId: string; publicName: string; online: number; mode?: GameMode; difficulty?: Difficulty }
@@ -80,25 +92,52 @@ export class ApiError extends Error {
 const TIMEOUT_MS = 8000
 /** a wake is asked again only after this long */
 const WAKE_GAP_MS = 10000
-/** the longest a call waits for the matchmaker's wake answer */
-const WAKE_WAIT_MS = 15000
+/**
+ * the longest a call waits for the matchmaker's wake answer: it answers once the pod is up, about 31 s
+ * after a cold start (2026-12-15; at 15 s the game gave up, said "Could not reach the server" in red
+ * and started over, so a cold start took a minute)
+ */
+const WAKE_WAIT_MS = 50000
 /** tries of the call after a wake, this far apart (a cold pod takes a moment to answer) */
-const WAKE_TRIES = 3
+const WAKE_TRIES = 4
 const WAKE_PAUSE_MS = 1500
 
 let waking: Promise<void> | null = null
 let wokeAt = 0
 
+/** index.html's wake, made at the page's first byte (hosted pages only) */
+type EarlyWake = { at: number; done: Promise<{ cold: boolean; ms: number } | null>; used?: boolean }
+const earlyWake = () => (window as unknown as { __wake?: EarlyWake }).__wake ?? null
+
+/**
+ * Told when a call starts waiting for the server to wake (since: when the wake was asked, ms) and
+ * when that wait is over (0): the loading screen says so, instead of a long silent "Finding a lobby".
+ */
+export const wakeWatch: { on: ((since: number) => void) | null } = { on: null }
+
+const sleep = (ms: number) => new Promise<void>(res => setTimeout(res, ms))
+
 /**
  * Boxity scales an idle game to zero pods. Then <id>.host.bloxity.io answers 503 (without CORS
  * headers, so fetch throws) and does NOT start a pod; only the matchmaker does. One resolve (the
- * same call a join makes) starts the backend; null when there is nothing to wake (local dev, no SDK)
- * or a wake was asked a moment ago.
+ * same call a join makes) starts the backend. The first wait is on index.html's wake, asked at the
+ * page's first byte (already well on its way by now); later ones resolve again. null when there is
+ * nothing to wake (local dev, no SDK) or a wake was asked a moment ago.
  */
 const wakeBackend = (): Promise<void> | null => {
-  const sdk = boxity.sdk
-  if (!HOSTING_ID || !sdk) return null
+  if (!HOSTING_ID) return null
   if (waking) return waking
+  const early = earlyWake()
+  if (early && !early.used) {
+    early.used = true
+    wokeAt = early.at
+    waking = Promise.race([early.done.then(() => undefined), sleep(Math.max(0, WAKE_WAIT_MS - (Date.now() - early.at)))]).finally(() => {
+      waking = null
+    })
+    return waking
+  }
+  const sdk = boxity.sdk
+  if (!sdk) return null
   if (Date.now() - wokeAt < WAKE_GAP_MS) return null
   wokeAt = Date.now()
   waking = Promise.race([
@@ -106,7 +145,7 @@ const wakeBackend = (): Promise<void> | null => {
       () => undefined,
       e => console.warn('[api] could not wake the game server', e)
     ),
-    new Promise<void>(res => setTimeout(res, WAKE_WAIT_MS))
+    sleep(WAKE_WAIT_MS)
   ]).finally(() => {
     waking = null
   })
@@ -143,10 +182,15 @@ const call = async <T>(path: string, opts: { auth?: boolean | 'optional'; body?:
     // maybe a backend scaled to zero: wake it and try again
     const wake = wakeBackend()
     if (!wake) throw new ApiError('offline', 'server unreachable')
-    await wake
-    for (let i = 0; i < WAKE_TRIES && !reached(res); i++) {
-      if (i) await new Promise(r => setTimeout(r, WAKE_PAUSE_MS))
-      res = await send().catch(() => null)
+    wakeWatch.on?.(wokeAt || Date.now())
+    try {
+      await wake
+      for (let i = 0; i < WAKE_TRIES && !reached(res); i++) {
+        if (i) await sleep(WAKE_PAUSE_MS)
+        res = await send().catch(() => null)
+      }
+    } finally {
+      wakeWatch.on?.(0)
     }
     if (!reached(res)) throw new ApiError('offline', 'server unreachable')
   }

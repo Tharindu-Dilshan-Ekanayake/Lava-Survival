@@ -229,6 +229,8 @@ class Boxity {
 
     // features Boxity draws itself (emote picker)
     sdk.game.registerFeature('emotes')
+    // in the platform's page its logo and tools sit in the game's top left corner (style.css body.embedded)
+    if (this.isEmbedded()) document.body.classList.add('embedded')
 
     // ad breaks: pause + mute; resume + restore
     this.unsubs.push(

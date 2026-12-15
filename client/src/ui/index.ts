@@ -57,7 +57,7 @@ import { terrainUniforms } from '../voxel/material'
 import { isMobile, onTouchMode } from '../utils'
 import * as THREE from 'three'
 import Network, { CLOSE_AFK, CLOSE_REPLACED, WorldBusyError, isBadInvite, isWorldFull, isWorldInactive, isWorldMissing, isWorldPrivate, type WorldTarget } from '../network'
-import { ApiError, quickPlay, quickPlayOneBlock, type QuickPick } from '../network/api'
+import { ApiError, quickPlay, quickPlayOneBlock, wakeWatch, type QuickPick } from '../network/api'
 import MultiplayerScreen from './multiplayer'
 import PrivateServerScreen from './privateserver'
 import QueueManager from './queue'
@@ -102,6 +102,8 @@ const setOneBlockHome = (worldId: string) => {
 const FINDING = 'Finding a lobby...'
 const JOINING = 'Joining the lobby...'
 const OPENING = 'Opening a new lobby...'
+/** a cold start's usual length (s): the pod up about 31 s after the wake was asked (2026-12-15) */
+const WAKE_EXPECT_S = 32
 /** a new shared One Block world's name (Quick Join makes one when every other is full) */
 const ONE_BLOCK_WORLD = 'One Block Skies'
 /** this browser has been told how One Block islands work (once) */
@@ -127,6 +129,9 @@ const markFlown = () => {
 const CREATIVE_HOTBAR = ['grass_block', 'stone_bricks', 'oak_planks', 'oak_log', 'glass', 'bricks', 'white_wool', 'torch', 'lantern']
 /** once the page has been painted (the entering screen is on screen before a world's start takes the main thread) */
 const nextPaint = () => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 0)))
+/** the close button's cross: 8 x 8 blocky pixels (its colour the button's) */
+const CLOSE_ICON =
+  '<svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M0 0h2v1h-2zM6 0h2v1h-2zM1 1h2v1h-2zM5 1h2v1h-2zM2 2h4v1h-4zM3 3h2v2h-2zM2 5h4v1h-4zM1 6h2v1h-2zM5 6h2v1h-2zM0 7h2v1h-2zM6 7h2v1h-2z"/></svg>'
 
 export default class UI {
   constructor(terrain: VoxelTerrain, control: Control, network: Network, world: GameWorld, renderer?: THREE.WebGLRenderer) {
@@ -266,9 +271,26 @@ export default class UI {
     // while an inventory / chest / machine screen is open the touch buttons shrink to a close button:
     // one class on .touch-ui, set when a screen shows or hides (a body:has(...) rule for this made the
     // browser restyle the whole page on every open and close, a 40 ms stall on phones)
-    const invOpen = () => document.querySelector('.touch-ui')?.classList.toggle('inv-open', !!document.querySelector('.inv-screen:not(.hidden)'))
+    // (the match's sidebar too: on a phone it makes way for the panel; style.css .lava-ui.inv-open)
+    const invOpen = () => {
+      const open = !!document.querySelector('.inv-screen:not(.hidden)')
+      document.querySelector('.touch-ui')?.classList.toggle('inv-open', open)
+      document.querySelector('.lava-ui')?.classList.toggle('inv-open', open)
+    }
     const invWatch = new MutationObserver(invOpen)
     document.querySelectorAll('.inv-screen').forEach(el => invWatch.observe(el, { attributes: true, attributeFilter: ['class'] }))
+    // a close button in the corner of every one of them (the user, 2026-12-14: on the PC and the phone
+    // alike; Escape, E and the touch bar's close still work): it closes them as Escape does
+    document.querySelectorAll('.inv-screen').forEach(el => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'inv-close'
+      b.title = isMobile ? 'Close' : 'Close (Esc)'
+      b.setAttribute('aria-label', 'Close')
+      b.innerHTML = CLOSE_ICON
+      b.addEventListener('click', () => this.closeScreens())
+      el.appendChild(b)
+    })
     world.onCartOpen = size => {
       if (!this.playing || this.anyScreenOpen()) return
       const screen = size === 5 ? this.funnelScreen : this.chestScreen
@@ -1051,6 +1073,8 @@ export default class UI {
   /** the game joins a lobby by itself now (off once the player left or was sent away, until Play again) */
   private autoJoinOn = false
   private autoJoinTimer = 0
+  /** the loading screen's line while the server wakes (once a second) */
+  private wakeTimer = 0
   /** why the last try failed ("Server Offline"...), said again while the next one waits */
   private lastJoinError = ''
   /** "Click to play": a world the game joined by itself has no click yet, so the mouse is not the game's */
@@ -1460,6 +1484,7 @@ export default class UI {
    */
   autoJoin() {
     if (this.gameMode !== 'lava') return
+    wakeWatch.on = since => this.showWake(since)
     this.autoJoinOn = true
     clearTimeout(this.autoJoinTimer)
     const attempt = async () => {
@@ -1476,6 +1501,29 @@ export default class UI {
       this.autoJoinTimer = window.setTimeout(attempt, 4000)
     }
     void attempt()
+  }
+
+  /**
+   * Lava Survival: the server is waking (Boxity started it from zero: about half a minute). The loading
+   * screen says so with the seconds left, in calm words (not the red "Could not reach the server" of a
+   * real failure), and its bar keeps creeping on (from Finding's half towards 80%, never quite there),
+   * so the wait never looks stuck. since: when the wake was asked (ms), 0: over.
+   */
+  private showWake(since: number) {
+    clearInterval(this.wakeTimer)
+    this.wakeTimer = 0
+    if (!since || this.playing || !this.quickFromTitle) return
+    const tick = () => {
+      if (this.playing || !this.quickFromTitle) {
+        clearInterval(this.wakeTimer)
+        return
+      }
+      const s = Math.max(0, (Date.now() - since) / 1000)
+      const left = Math.ceil(WAKE_EXPECT_S - s)
+      this.enterScreen.wait(left > 3 ? `Starting the server: about ${left} s` : 'Starting the server: almost there...', false, 0.5 + 0.3 * (1 - Math.exp(-s / 15)))
+    }
+    tick()
+    this.wakeTimer = window.setInterval(tick, 1000)
   }
 
   /** Lava Survival: how the join goes, or why it did not (bad), on the loading screen; the bar moves on with its steps */
