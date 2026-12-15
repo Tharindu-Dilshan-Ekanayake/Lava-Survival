@@ -912,6 +912,8 @@ export default class LavaMode {
     if (on !== this.lateShown) {
       this.lateShown = on
       this.late.classList.toggle('hidden', !on)
+      // (the middle's "Click to play" stood on its buttons on a short window: the offer says what to do)
+      document.body.classList.toggle('lava-late-on', on)
     }
     if (can !== this.lateCan) {
       this.lateCan = can

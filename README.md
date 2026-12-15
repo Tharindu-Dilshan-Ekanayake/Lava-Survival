@@ -115,6 +115,8 @@ is only the pause menu now.
   from everyone, the starter kit, 3 s nobody can hit them). After that, Spectate only ("Half of it is
   over: watch it, then play the next one"). Nobody joins twice in a round (out is out). And a player who
   waited in the lobby is no longer moved to the lobby's start when the next lobby begins (`prepare`).
+  The offer stands just over the hearts, hunger and armour at any size (it stood on the hearts on a short
+  window), and the "Click to play" hint in the middle hides while it shows (it stood on its buttons).
 - **The map: an island in a sea of lava** (the user, 2026-12-14; `GEN_LAVA`, `lavaIsland`,
   `shapeIsland` in `server/src/sim/worldgen.ts`). Lava Survival worlds are generation "version" 200
   (like One Block's void: it travels with the seed, so the server and every browser make the same land;
@@ -615,6 +617,11 @@ All original or everyday names, every texture painted in code.
   so the flash shows). A Peaceful world has no blows. A fully charged hit while falling is a
   **critical hit** (x 1.5, golden sparks and its own sound). Mobs are briefly invulnerable after a hit
   (0.4 s; a harder hit then does only the difference). Numbers in `BALANCE.combat`.
+- **Closing a screen** (the user, 2026-12-14: on the PC and the phone): every inventory-style screen
+  (inventory, chest, backpack, machines, furnace, alembic, stonecutter, trader, the work stations) has a
+  close button in its top right corner, bevelled like the panel and red under the pointer (`.inv-close`,
+  made in `client/src/ui/index.ts`); it closes them as Escape does. On a touch screen it is bigger and
+  the panel a little taller at the top, so it covers no slot. Escape, E and the touch bar's close still work.
 - **Armour**: helmet, chestplate, leggings and boots in leather, copper, gold, bronze, iron, ruby
   and diamond (full sets 7 to 20 points; ruby and diamond add toughness against big hits). Wear it
   from the inventory screen (slots left of the crafting grid), shift-click, or right-click it in
@@ -641,9 +648,13 @@ All original or everyday names, every texture painted in code.
     block to a side of where it met them (a dodge), or 3 along its way (running toward or away still
     takes it). Before, anyone more than 1.5 blocks from where they stood when it was shot was missed.
     A player is 0.8 wide to an arrow (0.6 to everything else).
+  - A short draw still flies (the user, the same day: arrows went only a little way): an arrow flies at
+    least 40% of full speed (`arrowFlight`), its blow still the draw's. A level shot drawn 0.4 s flies 24
+    blocks (was 7), drawn 0.8 s 35 (was 16), full 41 (was 22). It may fly 6 s (was 3: a shot aimed high
+    stopped in the air) or until it is below the world.
   - Checked on the server's own session code: hits standing at 25 and 30 (body) and 40 (head), walking
     away and running at the shooter at 25, a strafing runner led at 25 and 30; misses unled strafing,
-    aimed 1.5 to the side, and turning back as it flies.
+    aimed 1.5 to the side, and turning back as it flies; a 0.4 s draw hits someone 18 blocks off.
 - **Off hand**: any item (a shield, a torch, arrows); it shows at the lower left. **X** (or the
   ⇄ touch button, top right; not in Lava Survival) swaps it with the held item. Right-click with a hand that has no use
   there (a pickaxe, a sword, nothing) places the off-hand block: mine with a pickaxe and drop torches
@@ -2227,8 +2238,12 @@ Lava Survival ships to Boxity Legion (game id `lava-survival`, display name "Lav
 (`.github/workflows/deploy.yml`): `main` deploys the `prod` channel, `dev` the `dev` channel,
 each push to the live platform and (once `LEGION_DEPLOY_TOKEN_STAGE` exists) to stage. Played at
 `https://lava-survival.play.bloxity.io` (prod) and `https://lava-survival.dev.play.bloxity.io` (dev);
-the HTTP API at `https://lava-survival.host.bloxity.io` (the game socket always goes through the
-matchmaker, never there).
+the HTTP API at `https://lava-survival.host.bloxity.io` (prod) and `https://lava-survival.dev.host.bloxity.io`
+(dev): each page calls its own channel's server (`channelHost` in `client/src/network/api.ts`, from the
+page's address: the platform tells the game nothing else of its channel). The game socket always goes
+through the matchmaker, never there; the matchmaker sends it by the page's address the same way (a request
+from the dev page gets the dev server, `version` does not choose one). Until 2026-12-14 the dev page called
+prod's server, and while prod was scaled to zero it never got past loading.
 
 Boxity scales an idle game to zero pods. Then the HTTP API answers 503 ("game backend unreachable
 (scaled to zero, starting, or not deployed)", without CORS headers, so the browser only sees a failed

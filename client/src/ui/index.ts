@@ -127,6 +127,9 @@ const markFlown = () => {
 const CREATIVE_HOTBAR = ['grass_block', 'stone_bricks', 'oak_planks', 'oak_log', 'glass', 'bricks', 'white_wool', 'torch', 'lantern']
 /** once the page has been painted (the entering screen is on screen before a world's start takes the main thread) */
 const nextPaint = () => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 0)))
+/** the close button's cross: 8 x 8 blocky pixels (its colour the button's) */
+const CLOSE_ICON =
+  '<svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M0 0h2v1h-2zM6 0h2v1h-2zM1 1h2v1h-2zM5 1h2v1h-2zM2 2h4v1h-4zM3 3h2v2h-2zM2 5h4v1h-4zM1 6h2v1h-2zM5 6h2v1h-2zM0 7h2v1h-2zM6 7h2v1h-2z"/></svg>'
 
 export default class UI {
   constructor(terrain: VoxelTerrain, control: Control, network: Network, world: GameWorld, renderer?: THREE.WebGLRenderer) {
@@ -269,6 +272,18 @@ export default class UI {
     const invOpen = () => document.querySelector('.touch-ui')?.classList.toggle('inv-open', !!document.querySelector('.inv-screen:not(.hidden)'))
     const invWatch = new MutationObserver(invOpen)
     document.querySelectorAll('.inv-screen').forEach(el => invWatch.observe(el, { attributes: true, attributeFilter: ['class'] }))
+    // a close button in the corner of every one of them (the user, 2026-12-14: on the PC and the phone
+    // alike; Escape, E and the touch bar's close still work): it closes them as Escape does
+    document.querySelectorAll('.inv-screen').forEach(el => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'inv-close'
+      b.title = isMobile ? 'Close' : 'Close (Esc)'
+      b.setAttribute('aria-label', 'Close')
+      b.innerHTML = CLOSE_ICON
+      b.addEventListener('click', () => this.closeScreens())
+      el.appendChild(b)
+    })
     world.onCartOpen = size => {
       if (!this.playing || this.anyScreenOpen()) return
       const screen = size === 5 ? this.funnelScreen : this.chestScreen

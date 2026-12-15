@@ -77,6 +77,7 @@ import {
   armorTotals,
   armorWear,
   arrowDamage,
+  arrowFlight,
   bowPower,
   chargeOf,
   shieldIn,
@@ -2152,7 +2153,8 @@ export class GameSession {
     const fz = p.z + uz * 0.4
     // (the others where the shooter saw them: the messages' way and the browser's drawing in the past)
     const back = Number.isFinite(lag) ? Math.max(0, Math.min(ARROW_REWIND, lag)) : 0
-    const path = traceArrow(fx, fy, fz, ux, uy, uz, power, (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.arrowBoxes(p, this.time - back), this.arrowPath)
+    // (a short draw still flies a fair way: arrowFlight; its blow is the draw's)
+    const path = traceArrow(fx, fy, fz, ux, uy, uz, arrowFlight(power), (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.arrowBoxes(p, this.time - back), this.arrowPath)
     const damage = arrowDamage(power, this.random) * longshotFactor(longshot)
     // survival multiplayer: it flies into another player (it lands when it gets there)
     if (path.mobId <= -2) {

@@ -4522,6 +4522,7 @@ body.lava-watching .hud,
 body.lava-watching .bag,
 body.lava-watching .cross-hair,
 body.lava-watching .click-play,
+body.lava-late-on .click-play,
 body.lava-watching .touch-ui { display: none !important; }
 .lava-watch,
 .lava-late {
@@ -4543,7 +4544,9 @@ body.lava-watching .touch-ui { display: none !important; }
   text-shadow: 2px 2px 0 #3f3f3f;
 }
 .lava-watch { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
-.lava-late { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+/* over the hearts, hunger and armour (the .hud stands 82 x --k over the hotbar's gap; its rows are about
+   46 x --k tall): it stood on the hearts on a short window (the user, 2026-12-14) */
+.lava-late { bottom: calc((82px + 56px) * var(--k, 1) + var(--hotbar-gap, 12px) + var(--safe-b, 0px)); }
 .lava-watch.hidden,
 .lava-late.hidden,
 .lava-late .hidden { display: none; }
@@ -4634,4 +4637,53 @@ body.lava-mode .quick-craft { display: block; }
   .qc-name { font-size: 10px; }
   .qc-cost { font-size: 10px; }
   .qc-need img { width: 11px; height: 11px; }
+}
+
+/* every inventory-style screen's close button (ui/index.ts; the user, 2026-12-14: on the PC and the
+   phone): in the title row's right end, bevelled like the panel, red under the pointer */
+.inv-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: #3f3f3f;
+  background: #c6c6c6;
+  border: 2px solid;
+  border-color: #ffffff #555555 #555555 #ffffff;
+  box-shadow: 0 0 0 1px #000000;
+  cursor: pointer;
+}
+.inv-close svg {
+  width: 14px;
+  height: 14px;
+}
+.inv-close:hover,
+.inv-close:focus-visible {
+  color: #ffffff;
+  background: #b8433a;
+  border-color: #e07a70 #6e1f19 #6e1f19 #e07a70;
+  outline: none;
+}
+.inv-close:active {
+  border-color: #6e1f19 #e07a70 #e07a70 #6e1f19;
+}
+/* a finger: bigger, and the panel a little taller at the top so it covers no slot */
+@media (pointer: coarse) {
+  .inv-screen.inv-screen {
+    padding-top: 34px;
+  }
+  .inv-close {
+    top: 4px;
+    right: 6px;
+    width: 46px;
+    height: 46px;
+  }
+  .inv-close svg {
+    width: 22px;
+    height: 22px;
+  }
 }

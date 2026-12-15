@@ -18,8 +18,20 @@ export const localServerUrl = () => {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:2567`
 }
 
-/** base URL of the game server's HTTP API */
-export const apiBase = () => (HOSTING_ID ? `https://${HOSTING_ID}.host.bloxity.io` : localServerUrl().replace(/^ws/, 'http'))
+/**
+ * The channel this page was served for, as a host part ('.dev'), or '' (prod). Boxity serves a channel's
+ * page at <id>.<channel>.play.bloxity.io (prod: <id>.play.bloxity.io) and that channel's server's HTTP at
+ * <id>.<channel>.host.bloxity.io; the matchmaker sends the game socket by the page's address the same
+ * way. (2026-12-14: the dev page called prod's server, and while prod was scaled to zero it never got
+ * past loading.) The platform tells the game nothing else of its channel (BLOXITY_ENV is the platform's).
+ */
+const channelHost = () => {
+  const m = /^([a-z0-9-]+)\.([a-z0-9-]+)\.play\.bloxity\.io$/i.exec(location.hostname)
+  return m && m[1].toLowerCase() === HOSTING_ID ? `.${m[2].toLowerCase()}` : ''
+}
+
+/** base URL of the game server's HTTP API: hosted, the server of this page's channel */
+export const apiBase = () => (HOSTING_ID ? `https://${HOSTING_ID}${channelHost()}.host.bloxity.io` : localServerUrl().replace(/^ws/, 'http'))
 
 /** a world as everyone sees it */
 export type WorldInfo = { worldId: string; publicName: string; online: number; mode?: GameMode; difficulty?: Difficulty }
