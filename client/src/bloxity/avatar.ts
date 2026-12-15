@@ -22,7 +22,7 @@ import * as SkeletonUtilsModule from 'three/examples/jsm/utils/SkeletonUtils'
 const skeletonClone = (SkeletonUtilsModule as unknown as { clone(o: THREE.Object3D): THREE.Object3D }).clone
 import { avatarCdn } from './env'
 import { ACT_BOW, ACT_EAT, ACT_GUARD, ACT_MINE, ACT_SIT, ACT_SPRINT } from '../../../server/src/sim/constants.ts'
-import { rigSkin } from '../network/playerModel'
+import { builtinSkin, rigSkin } from '../network/playerModel'
 
 const sdk = () => window.Legion?.SDK ?? null
 
@@ -289,6 +289,12 @@ class EmotePlayer {
 
 type Look = { equipped: LegionEquipped; proportions: Partial<LegionProportions> }
 
+const REST_PLAIN = 0
+const REST_ARM = 1
+const REST_NECK_OFFSET = 2
+const REST_NECK = 3
+type RestBone = { bone: THREE.Bone; p: THREE.Vector3; s: THREE.Vector3; kind: number }
+
 type AccessoryEntry = {
   object: THREE.Object3D
   bone: string
@@ -440,6 +446,8 @@ export class RemoteAvatar {
   private bones = new Map<string, THREE.Bone>()
   private bind = new Map<string, THREE.Quaternion>()
   private boneRest = new Map<string, { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }>()
+  /** every bone with its rest pose and what the proportions do to it, for the per-frame pass */
+  private restList: RestBone[] = []
   private emote: EmotePlayer | null = null
   private skeleton: THREE.Skeleton | null = null
   private partMeshes: Record<string, THREE.SkinnedMesh> = {}
@@ -633,7 +641,15 @@ export class RemoteAvatar {
       if (b.isBone) {
         this.bones.set(b.name, b)
         this.bind.set(b.name, b.quaternion.clone())
-        this.boneRest.set(b.name, { p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() })
+        const rest = { p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() }
+        const again = this.boneRest.has(b.name)
+        this.boneRest.set(b.name, rest)
+        const kind = b.name.startsWith('Arm') ? REST_ARM : b.name === 'Neck_Offset' ? REST_NECK_OFFSET : b.name === 'Neck1' ? REST_NECK : REST_PLAIN
+        const entry = { bone: b, p: rest.p, s: rest.s, kind }
+        // one per name, the last one found, as in the bones map
+        const at = again ? this.restList.findIndex(r => r.bone.name === b.name) : -1
+        if (at >= 0) this.restList[at] = entry
+        else this.restList.push(entry)
         if (b.name === 'Neck_Offset') this.neckOffsetBindY = b.position.y
       }
       const sm = c as THREE.SkinnedMesh
@@ -1039,17 +1055,16 @@ export class RemoteAvatar {
     const hs = p.headScale ?? 1
     const nh = p.neckHeight ?? 1
     if (this.model) this.model.scale.set(1, h, 1)
-    for (const [name, bone] of this.bones) {
-      const d = this.boneRest.get(name)
-      if (!d) continue
-      bone.position.copy(d.p)
-      bone.scale.copy(d.s)
-      if (name.startsWith('Arm')) bone.scale.y = d.s.y * al
-      if (name === 'Neck_Offset') {
-        bone.position.y += (h - hs) * d.p.y
+    const list = this.restList
+    for (let i = 0; i < list.length; i++) {
+      const { bone, p: rp, s: rs, kind } = list[i]
+      bone.position.copy(rp)
+      bone.scale.copy(rs)
+      if (kind === REST_ARM) bone.scale.y = rs.y * al
+      else if (kind === REST_NECK_OFFSET) {
+        bone.position.y += (h - hs) * rp.y
         bone.position.y += this.neckOffsetBindY * (nh - 1) * 0.8
-      }
-      if (name === 'Neck1') bone.scale.set(d.s.x * hs, (d.s.y * hs) / h, d.s.z * hs)
+      } else if (kind === REST_NECK) bone.scale.set(rs.x * hs, (rs.y * hs) / h, rs.z * hs)
     }
     if (this.back) this.back.scale.x = h
   }
@@ -1220,6 +1235,50 @@ export class RemoteAvatar {
     this.turn('ArmL1', lx, lz)
   }
 
+  // ------------------------------------------------------------ snapshots (network/avatarCards.ts)
+
+  /**
+   * A still pose for a snapshot: standing straight, legs and arms at a stride of `leg` radians (0
+   * standing, + and - the two strides), nothing held, looking ahead
+   */
+  poseStill(leg: number) {
+    if (!this.model || !this.poseParent.size) return
+    this.turn('Spine1', 0, 0)
+    this.turn('Neck1', 0, 0)
+    this.turn('LegR1', leg, 0)
+    this.turn('LegL1', -leg, 0)
+    this.turn('ArmR1', -leg * 0.8, 0)
+    this.turn('ArmL1', leg * 0.8, 0)
+  }
+
+  /**
+   * How far the look is on, for a snapshot: the parts drawn and the textures loaded, as one number
+   * (the same for a while: dressed). -1 while there is no rig yet, or a texture is still loading (a skin
+   * still showing the built-in one is loading too). Walks the rig: now and then, never every frame.
+   */
+  dressState() {
+    if (!this.model) return -1
+    let n = 0
+    let waiting = false
+    const builtin = builtinSkin()
+    this.holder.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh || !m.visible) return
+      n++
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      for (const mat of mats) {
+        const map = (mat as THREE.MeshLambertMaterial).map
+        if (!map) continue
+        const img = map.image as { width?: number; complete?: boolean; naturalWidth?: number } | undefined
+        // (an <img> still coming, the built-in skin standing in for theirs, or nothing yet)
+        const loading = img instanceof HTMLImageElement ? !img.complete || !img.naturalWidth : !img?.width
+        if (!img || img === (builtin as unknown) || loading) waiting = true
+        else n += 1000
+      }
+    })
+    return waiting ? -1 : n
+  }
+
   // ------------------------------------------------------------ emotes
 
   playEmote(id: string, now: number) {
@@ -1305,6 +1364,7 @@ export class RemoteAvatar {
     this.bones.clear()
     this.bind.clear()
     this.boneRest.clear()
+    this.restList.length = 0
     this.partMeshes = {}
     this.origGeos = {}
     this.emote = null

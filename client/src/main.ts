@@ -18,6 +18,7 @@ import { startOnlineCount } from './network/online'
 import FirstPersonHand, { type HandState } from './hand'
 import ThirdPerson, { type SelfState } from './player/thirdPerson'
 import BlockParticles from './particles'
+import { PART_BOXES } from './network/playerModel'
 import Drips from './world/drips'
 import Beams from './beams'
 import LavaMode from './lava'
@@ -28,6 +29,7 @@ import { isDrift } from '../../server/src/sim/drift.ts'
 import { OPAQUE, SOLID } from '../../server/src/sim/blocks.ts'
 import { ACT_BOW, ACT_EAT, ACT_GUARD, ACT_HURT, ACT_MINE, ACT_SIT, ACT_SNEAK, ACT_SPRINT, HEIGHT, SEA_LEVEL } from '../../server/src/sim/constants.ts'
 import { daylight, isDaytime } from '../../server/src/sim/time.ts'
+import { LAVA_SKY_TIME } from '../../server/src/sim/lava.ts'
 import GameWorld from './world'
 import { setBlockIconPainter, warmIcons } from './items'
 import { quality } from './bloxity/quality'
@@ -235,7 +237,6 @@ feats.onUnlock = f => {
   renderGoal()
 }
 featsUI.onToggle = open => boxity.screen(open ? 'panel' : 'menu')
-document.querySelector('#feats')?.addEventListener('click', () => featsUI.open())
 control.inventory.onChange(() => feats.items(control.inventory.seen))
 world.onFeat = (kind, what) => feats.note(kind, what)
 // One Block: a phase finished, an epic chest, the Wyrm fallen over the island
@@ -556,6 +557,11 @@ const caveDepth = (x: number, y: number, z: number) => {
   return sum / (CAVE_SAMPLES.length / 2)
 }
 world.renderer.onSound = (type, kind, x, y, z) => audio.playMobSound(type, kind, x, y, z)
+/**
+ * the time of day shown (sky, light, weather, ambience): the world's, or in Lava Survival always the same
+ * hour (the world's clock runs on there for all that is timed: effects, a swing's charge, an arrow)
+ */
+const skyTime = () => (lava.active ? LAVA_SKY_TIME : world.time)
 /** the ambience follows the place: a cave (no sky above, below sea level), else day or night */
 let placeTimer = 0
 const updatePlace = () => {
@@ -569,7 +575,8 @@ const updatePlace = () => {
       break
     }
   const cave = !open && y < SEA_LEVEL + 2
-  audio.setPlace(cave ? 'cave' : !open ? 'none' : isDaytime(world.time) ? 'day' : 'night', daylight(world.time))
+  const hour = skyTime()
+  audio.setPlace(cave ? 'cave' : !open ? 'none' : isDaytime(hour) ? 'day' : 'night', daylight(hour))
   // the rain overhead: muffled under a roof, faint deep in a cave
   const far = cave ? 0.2 : 1
   audio.setWeather(weather.rain * far, weather.snow * far, weather.now.storm * far, !open)
@@ -695,6 +702,11 @@ network.remotePlayers.onStep = (x, y, z) => {
   const kind = stepKindOf(supportBlock(terrain, x, y, z, 0.3))
   if (kind >= 0) audio.playStepAt(kind, x, y, z)
 }
+// another player or a bot killed: their body falls apart at once, in their own colours (no body left standing)
+network.remotePlayers.onShatter = (x, y, z, ry, colors, at) => {
+  particles.shatter(x, y, z, ry, colors, at, PART_BOXES)
+  audio.playEffectAt('pop', x, y + 0.9, z, 16)
+}
 // other players are solid to this one: we bump into them (no walking through), no block is put inside them
 control.others = network.remotePlayers.solids
 
@@ -804,9 +816,12 @@ let lastTick = 0
   if (skyMood.cave < 0.001) skyMood.cave = 0
   isleMood(delta)
   weather.light = 0.3 + 0.7 * sky.daylight
-  weather.update(delta, now, world.time, terrain.world, ui.playing && terrain.active && !titleWorld?.active && !cinder && !drift, eye === 'air')
-  sky.update(titleWorld?.active ? titleWorld.view.time : world.time, terrain.radius, eye, skyMood, weather.sky)
+  const shownTime = skyTime()
+  weather.update(delta, now, shownTime, terrain.world, ui.playing && terrain.active && !titleWorld?.active && !cinder && !drift, eye === 'air')
+  sky.update(titleWorld?.active ? titleWorld.view.time : shownTime, terrain.radius, eye, skyMood, weather.sky)
   world.renderer.entityLight = Math.max(0.2, sky.ambient.intensity + sky.sunLight.intensity)
+  // the other players' cards are lit like a face turned towards the sun (network/avatarCards.ts)
+  network.remotePlayers.light = sky.ambient.intensity + sky.sunLight.intensity * 0.6
   setWaterView(control.eyeInWater)
   ui.setBurning(world.effects.burning)
   ui.update()
@@ -870,6 +885,8 @@ let lastTick = 0
   handState.offId = control.inventory.offhand?.id ?? null
   hand.update(delta, handState)
 
+  // the next of the other players' looks photographed for their cards (a few small renders, not counted)
+  if (ui.playing) network.remotePlayers.shootCards(renderer)
   renderer.info.reset()
   // not in a world yet (the loading screen up, no live title world): nothing to draw
   const idleTitle = !ui.playing && !terrain.active && !titleWorld?.active

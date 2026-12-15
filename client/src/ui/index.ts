@@ -40,6 +40,7 @@ import { zoneCenter } from '../../../server/src/sim/oneblock.ts'
 import { getItem } from '../items'
 import TradeScreen from './trade'
 import TradePrompt from './trade/prompt'
+import OpenPrompt from './openPrompt'
 import type { RaidInfo } from '../../../server/src/sim/mobs.ts'
 import { isAlembic } from '../../../server/src/sim/brewing.ts'
 import { shownEffects } from '../../../server/src/sim/effects.ts'
@@ -177,6 +178,7 @@ export default class UI {
     this.tradeScreen = new TradeScreen(control.inventory, world, name => control.audio.playEffect(name))
     // a trader near: the Trade button (phones) / the Trade key's hint (R)
     this.tradePrompt = new TradePrompt(world)
+    this.openPrompt = new OpenPrompt(control)
     this.raidEl.className = 'raid-bar hidden'
     this.raidEl.innerHTML = '<div class="raid-title"></div><div class="raid-track"><div></div></div>'
     document.body.appendChild(this.raidEl)
@@ -539,13 +541,9 @@ export default class UI {
     }
     network.onAfkWarn = seconds => this.toast(`You are idle: move or you will leave the world in ${seconds} s`)
 
-    // in game: save and exit / leave server
+    // in a single player world: save and exit (on a server there is no leave button: the user, 2026-12-15)
     this.save?.addEventListener('click', () => {
-      if (network.connected) {
-        this.onExit()
-        return
-      }
-      if (!this.playing || this.exiting) return
+      if (network.connected || !this.playing || this.exiting) return
       // the world is saved before the game leaves it; if this device would not take it, the player gets
       // it as a backup file instead (My World > Import brings it back): never lost without a word
       this.exiting = true
@@ -892,8 +890,6 @@ export default class UI {
       if (acts.includes('fullscreen') && this.playing) this.setFullscreen(!this.isFullscreen())
     })
 
-    this.exit?.addEventListener('click', () => this.onExit())
-
     // play / pause handler
     document.addEventListener('pointerlockchange', () => {
       if (document.pointerLockElement) {
@@ -967,6 +963,8 @@ export default class UI {
   bossEl = document.createElement('div')
   tradeScreen: TradeScreen
   private tradePrompt: TradePrompt
+  /** "Right-click to open the chest" (a tap / the Use button on phones) while one is targeted */
+  private openPrompt: OpenPrompt
   raidEl = document.createElement('div')
   private raidTitle = ''
 
@@ -1065,7 +1063,6 @@ export default class UI {
   setting = document.querySelector('#setting')
   feature = document.querySelector('#feature')
   back = document.querySelector('#back')
-  exit = document.querySelector('#exit')
   save = document.querySelector('#save')
   multiplayer = document.querySelector('#multiplayer')
   privateBtn = document.querySelector('#private-server')
@@ -1297,6 +1294,8 @@ export default class UI {
       // saved progress: position and stats from the server, inventory arrives as 'inv_state'
       const w = snap.welcome
       this.waypoints.set(w?.waypoints ?? [])
+      // (a Death waypoint saved before Lava Survival stopped making them goes too)
+      if (this.gameMode === 'lava') this.waypoints.clearDeath()
       this.world.setJob(w?.job ?? null)
       this.bed = w?.bed ?? null
       const spawn = w?.spawn ?? findWorldSpawn(snap.seed, snap.gen)
@@ -1850,8 +1849,8 @@ export default class UI {
   }
 
   private refreshTitleButtons() {
-    // the world list replaces "Load Game"; Save and Exit / Leave Server only in game
-    this.save?.classList.toggle('hidden', !this.playing)
+    // the world list replaces "Load Game"; Save and Exit only in a single player world (no Leave Server)
+    this.save?.classList.toggle('hidden', !this.playing || this.network.connected)
   }
 
   // ------------------------------------------------------------ screens
@@ -2015,9 +2014,11 @@ export default class UI {
   onDie() {
     this.stopSleeping(false)
     this.closeScreens()
-    // mod-style: a waypoint where you died, so you can find your things
+    // mod-style: a waypoint where you died, so you can find your things (none in Lava Survival: the user,
+    // 2026-12-15: no mark where you died before)
     const b = this.control.body
-    this.waypoints.setDeath(b.x, b.y, b.z)
+    if (this.gameMode === 'lava') this.waypoints.clearDeath()
+    else this.waypoints.setDeath(b.x, b.y, b.z)
     this.crossHair.classList.add('hidden')
     // Java drops the inventory where the player died
     this.world.die()
@@ -2118,7 +2119,6 @@ export default class UI {
     this.menu?.classList.add('hidden')
     this.menu?.classList.remove('start')
     this.play && (this.play.innerHTML = 'Resume')
-    this.save && (this.save.innerHTML = this.network.connected ? 'Leave Server' : 'Save and Exit')
     this.crossHair.classList.remove('hidden')
     this.feature?.classList.add('hidden')
     this.multiplayer?.classList.add('hidden')
@@ -2226,6 +2226,7 @@ export default class UI {
     this.lastUpdate = now
     if (!this.playing) {
       this.tradePrompt.update(false)
+      this.openPrompt.update(false)
       return
     }
     this.minimap.update()
@@ -2235,5 +2236,6 @@ export default class UI {
     this.labels.setShown(free)
     this.labels.update(b.x, b.y, b.z)
     this.tradePrompt.update(free && !this.control.survival.dead)
+    this.openPrompt.update(free && !this.control.survival.dead)
   }
 }

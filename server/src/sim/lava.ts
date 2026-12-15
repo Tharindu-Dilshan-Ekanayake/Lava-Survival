@@ -7,11 +7,12 @@
  * building); the round starts and they are sent to an island in a sea of lava (96 x 96, whoever plays)
  * with empty hands. They punch trees, mine the ore rocks and shallow veins put in for the round (iron,
  * gold, diamonds, dropped as metal ready to craft: rooms/lavaOres.ts), gear up and build up while the
- * lava climbs from sea level. The round is 15 minutes (the user, 2026-12-15): 3 minutes of looting, then
+ * lava waits in the sea round the island. The round is 15 minutes (the user, 2026-12-15): 3 minutes of looting, then
  * fighting opens with 3 minutes of bounty (PVP_AT), then 3 minutes of double points, then the red zone
  * comes up, a circle a little inside the island's edge, and closes in slowly over about 2 minutes onto
- * the island's high ground (zonesFor), and at last the final flood rises until the round's 15 minutes
- * are up (ROUND_SECONDS: nobody is left over it by then). Whoever dies drops all they carry. The last
+ * the island's high ground (zonesFor), and at last the final flood rises over the island until the
+ * round's 15 minutes are up (ROUND_SECONDS: nobody is left over it by then). The island stays dry until
+ * that flood (the user, 2026-12-15: the lava filled the island too early; it is to fill only later on). Whoever dies drops all they carry. The last
  * player standing wins; everyone goes back to the lobby for the next round.
  *
  * Each round is played somewhere new in the same seeded world (arenaFor: round n, an island far east of
@@ -27,7 +28,7 @@ import { LAVA_HALF, LAVA_STRIPS, islandGround, islandPeak, lavaIsland, terrainHe
 
 /** half the arena's side (96 x 96, every round: the user, 2026-12-14) */
 export const ARENA_HALF: number = LAVA_HALF
-/** the flood stops this far over the climb's top (Arena.cap) */
+/** the flood stops this far over Arena.top, a little over the island's highest ground (Arena.cap) */
 const CAP_OVER_TOP = 10
 
 // ------------------------------------------------------------------ phases and timeline
@@ -45,14 +46,21 @@ export const END_SECONDS = 9
 
 /*
  * seconds into the round. The round's plan (the user, 2026-12-15: a 15 minute round):
- *   0:00  loot (the lava starts to climb at LAVA_START)
+ *   0:00  loot (the lava stays in the sea round the island)
  *   3:00  fighting opens, with a bounty on the leader for 3 minutes (a new one after each is claimed)
  *   6:00  double points for 3 minutes: a kill counts as two kills
+ *   7:30  the hot zone for a minute, in the double points (the user, 2026-12-15: "hot zone eka 7:30 ta")
  *   9:00  the red zone comes up and closes in slowly, about 2 minutes (ZONE_STAGES)
- *  11:00  the final flood, up to the cap by 15:00
- * (the hot zone is not in it: HOT_AT never comes; it was 6:00 to 7:00 in the 8:30 round before)
+ *  11:00  the final flood: the lava leaves the sea and fills the island, up to the cap by 15:00
  */
-export const LAVA_START = 25
+/**
+ * the hour a Lava Survival world always shows (late morning: bright, long shadows off): the server's
+ * weather and daylight, the browser's sky (main.ts). Only shown: the world's clock itself runs on, so all
+ * that is timed by it goes as anywhere else (an arrow's flight to a player, a swing's charge, a shield
+ * coming up, a potion wearing off). The clock was held at this hour every tick before 2026-12-15, and an
+ * arrow never reached a player (the user: "arrows don't hit players"): its landing never came
+ */
+export const LAVA_SKY_TIME = 420
 /** fighting opens (the user, 2026-12-15: 3 minutes to loot) */
 export const PVP_AT = 180
 /** the bounty: from when fighting opens, 3 minutes */
@@ -61,9 +69,13 @@ export const BOUNTY_END = BOUNTY_AT + 180
 /** double points (the user, 2026-12-15: 3 minutes, and a kill in it counts as two kills) */
 export const DOUBLE_AT = BOUNTY_END
 export const DOUBLE_END = DOUBLE_AT + 180
-/** the hot zone: off (not in the user's round plan of 2026-12-15) */
-export const HOT_AT = Infinity
-export const HOT_END = Infinity
+/**
+ * the hot zone: a gold square, a point every HOT_EVERY seconds to everyone in it, for a minute from 7:30
+ * (the user, 2026-12-15; it was off for a while that day, not being in the 15 minute plan; 6:00 to 7:00
+ * in the 8:30 round before). Inside the double points, so the fights over it count twice
+ */
+export const HOT_AT = 450
+export const HOT_END = HOT_AT + 60
 export const FLOOD_AT = 660
 /** the round's whole time: the flood is at the cap by then (the user, 2026-12-15: 15 minutes) */
 export const ROUND_SECONDS = 900
@@ -73,9 +85,6 @@ export const ROUND_SECONDS = 900
  * play the next one). They may always watch instead.
  */
 export const LATE_JOIN_UNTIL = ROUND_SECONDS / 2
-/** share of the climb (base to top) done by the time the flood starts */
-const CLIMB_BEFORE_FLOOD = 0.72
-
 /** points */
 export const POINTS_KILL = 1
 export const POINTS_BOUNTY = 3
@@ -87,26 +96,22 @@ export const POINTS_WIN = 5
 export const HOT_HALF = 3
 
 /**
- * the arena of a round: its island's middle and half side (by the round's players), the lava's start,
- * the height it climbs to before the flood and the height the flood stops at (nobody can stand over
- * it: the highest block allowed is cap - 2)
+ * the arena of a round: its island's middle and half side (by the round's players), the lava's height
+ * in the sea round it until the flood, a little over the island's highest ground and the height the
+ * flood stops at (nobody can stand over it: the highest block allowed is cap - 2)
  */
 export type Arena = { cx: number; cz: number; half: number; base: number; top: number; cap: number }
 
 /**
- * The lava's height (y of its surface, fractional) `t` seconds into the round. It waits LAVA_START
- * seconds, climbs (slowly, then a little faster) most of the way to `top` by FLOOD_AT, then floods
- * up evenly to `cap` by the round's end (ROUND_SECONDS).
+ * The lava's height (y of its surface, fractional) `t` seconds into the round. It stays in the sea
+ * round the island (`base`, under sea level: the island's land dry) until the flood (FLOOD_AT), then
+ * rises evenly over the island to `cap` by the round's end (ROUND_SECONDS). (Before 2026-12-15 it
+ * climbed from 0:25 and had most of the island under it by the flood: the user, "the island fills with
+ * lava too early"; `top`, the island's high ground, is still where the cap is from: Arena.)
  */
-export const lavaLevelAt = (t: number, base: number, top: number, cap: number) => {
-  if (t <= LAVA_START) return base
-  const span = Math.max(4, top - base)
-  if (t < FLOOD_AT) {
-    const f = (t - LAVA_START) / (FLOOD_AT - LAVA_START)
-    return base + span * CLIMB_BEFORE_FLOOD * Math.pow(f, 1.12)
-  }
-  const at = base + span * CLIMB_BEFORE_FLOOD
-  return Math.min(cap, at + ((Math.max(at, cap) - at) * (t - FLOOD_AT)) / (ROUND_SECONDS - FLOOD_AT))
+export const lavaLevelAt = (t: number, base: number, _top: number, cap: number) => {
+  if (t <= FLOOD_AT) return base
+  return Math.min(cap, base + ((Math.max(base, cap) - base) * (t - FLOOD_AT)) / (ROUND_SECONDS - FLOOD_AT))
 }
 
 export const pvpOn = (t: number) => t >= PVP_AT
@@ -160,10 +165,11 @@ const FINAL_ZONE_AT = ZONE_AT + 105
 
 /** the moments that get a banner, in order (the server announces each once; the red zone's: when it comes up and when it reaches its last circle) */
 export const ANNOUNCEMENTS: { at: number; title: string; sub: string }[] = [
-  { at: LAVA_START, title: 'THE LAVA IS RISING!', sub: 'Gather blocks and build up' },
   // (the bounty starts with the fighting: rooms/lavaMatch.ts marks the leader on this one)
   { at: PVP_AT, title: 'PVP IS NOW ENABLED!', sub: `Bounty for 3 minutes: the leader is marked, take them down for +${POINTS_BOUNTY}` },
   { at: DOUBLE_AT, title: 'DOUBLE POINTS!', sub: 'For 3 minutes every kill counts as 2 kills' },
+  // (rooms/lavaMatch.ts puts the gold square down on this one)
+  { at: HOT_AT, title: 'HOT ZONE!', sub: `Stand in the gold square: +${POINTS_HOT} point every ${HOT_EVERY} s` },
   { at: ZONE_AT, title: 'RED ZONE CLOSING!', sub: 'It closes in slowly: stay inside the white wall' },
   { at: FINAL_ZONE_AT, title: 'FINAL ZONE!', sub: 'The last safe spot: hold it' },
   { at: FLOOD_AT, title: 'FINAL FLOOD!', sub: 'The lava floods up: build high and survive!' }
@@ -323,6 +329,16 @@ export const zoneClosing = (t: number) => {
   return false
 }
 
+/**
+ * the sidebar's line for the hot zone (in the row the red zone has later; the next event's row says the
+ * double points it comes in): from the double points on, when it comes and when it ends; else null
+ */
+export const hotLine = (t: number): { label: string; left: number } | null => {
+  if (t >= DOUBLE_AT && t < HOT_AT) return { label: 'Hot zone in', left: HOT_AT - t }
+  if (hotOn(t)) return { label: 'Hot zone', left: HOT_END - t }
+  return null
+}
+
 /** the sidebar's line for the zone: what it does next and how long, or null (not up yet) */
 export const zoneLine = (t: number): { label: string; left: number } | null => {
   if (t < ZONE_AT) return null
@@ -336,11 +352,10 @@ export const zoneLine = (t: number): { label: string; left: number } | null => {
 // ------------------------------------------------------------------ arenas
 
 /**
- * The arena of round `n`: its island (sim/worldgen.ts lavaIsland, in strip n). The lava starts just
- * under sea level; it climbs toward a little over the island's highest ground (islandPeak: its real
- * land, not the rougher hi the island was chosen by, which stood well over it and had the whole island
- * under the lava before the flood on many islands), most of the way there by the flood. The same on the
- * server and in the browser.
+ * The arena of round `n`: its island (sim/worldgen.ts lavaIsland, in strip n). The lava waits just
+ * under sea level until the flood, then floods up to CAP_OVER_TOP over `top`, a little over the island's
+ * highest ground (islandPeak: its real land, not the rougher hi the island was chosen by). The same on
+ * the server and in the browser.
  */
 export const arenaFor = (seed: number, n: number): Arena => {
   const isle = lavaIsland(seed, n % LAVA_STRIPS)

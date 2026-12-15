@@ -424,6 +424,15 @@ export class GameSession {
   private drying = new Map<string, number>()
   /** world time in seconds (0 = first sunrise) */
   time = START_TIME
+  /**
+   * the time of day shown, when it is not the clock's (Lava Survival: always the same hour, sim/lava.ts
+   * LAVA_SKY_TIME; the clock runs on for everything timed): the weather and daylight go by it
+   */
+  skyTime: number | null = null
+  /** the time of day: the clock's, or the hour held (skyTime) */
+  get dayTime() {
+    return this.skyTime ?? this.time
+  }
   /** One Block mode (a GEN_VOID world): the islands (null in other worlds; ensureIsland / loadOneBlock make it) */
   oneBlock: OneBlock | null = null
   /** island blocks taken some other way than a break (blown up, pushed, washed away): owner -> world time it comes back */
@@ -480,9 +489,9 @@ export class GameSession {
     this.keepTrails(players)
     // a thunderstorm is dark enough for monsters out of doors (and townsfolk go in); rain puts out the undead
     const seed = this.world.seed
-    if (seed !== undefined) weatherAt(seed, this.time, this.weather)
+    if (seed !== undefined) weatherAt(seed, this.dayTime, this.weather)
     this.sim.wet = this.weather.rain
-    this.sim.tick(dt, players, isDaytime(this.time) && this.weather.storm <= 0.5)
+    this.sim.tick(dt, players, isDaytime(this.dayTime) && this.weather.storm <= 0.5)
     if (this.oneBlock && (this.isleWaves.length || this.isleRegen.size)) this.tickIsles()
     if (this.playerShots.length) this.landPlayerShots()
     this.circuits.update(dt)
@@ -1083,7 +1092,7 @@ export class GameSession {
   canSleep(p: SimPlayer, x: number, y: number, z: number): SleepCheck {
     if (!this.bedHead(x, y, z) || !this.inReach(p, x, y, z)) return 'far'
     // by day only in a thunderstorm
-    if (isDaytime(this.time) && this.weather.storm <= 0.5) return 'day'
+    if (isDaytime(this.dayTime) && this.weather.storm <= 0.5) return 'day'
     for (const m of this.sim.mobs.values()) {
       if (!MOB_DEFS[m.type].hostile) continue
       if (Math.abs(m.x - (x + 0.5)) <= 8 && Math.abs(m.z - (z + 0.5)) <= 8 && Math.abs(m.y - y) <= 5) return 'monsters'
@@ -2117,9 +2126,10 @@ export class GameSession {
 
   /**
    * let go of a drawn bow along (dx, dy, dz); `lag`: how long ago (seconds) the shooter saw the others
-   * where they aimed (the browser's word, at most ARROW_REWIND)
+   * where they aimed (the browser's word, at most ARROW_REWIND); `scale`: the blow's share (a Lava Survival
+   * bot's softer hand: rooms/lavaBots.ts)
    */
-  shoot(p: SimPlayer, dx: number, dy: number, dz: number, power: number, inv: Inventory, lag = 0) {
+  shoot(p: SimPlayer, dx: number, dy: number, dz: number, power: number, inv: Inventory, lag = 0, scale = 1) {
     if (p.dead || ![dx, dy, dz, power].every(Number.isFinite)) return false
     if (ITEM_REGISTRY.get(inv.held?.id ?? '')?.use !== 'bow') return false
     const len = Math.hypot(dx, dy, dz)
@@ -2155,7 +2165,7 @@ export class GameSession {
     const back = Number.isFinite(lag) ? Math.max(0, Math.min(ARROW_REWIND, lag)) : 0
     // (a short draw still flies a fair way: arrowFlight; its blow is the draw's)
     const path = traceArrow(fx, fy, fz, ux, uy, uz, arrowFlight(power), (x, y, z) => SOLID[this.world.getBlock(x, y, z)] === 1, this.arrowBoxes(p, this.time - back), this.arrowPath)
-    const damage = arrowDamage(power, this.random) * longshotFactor(longshot)
+    const damage = arrowDamage(power, this.random) * longshotFactor(longshot) * scale
     // survival multiplayer: it flies into another player (it lands when it gets there)
     if (path.mobId <= -2) {
       const target = this.arrowTargets[-path.mobId - 2]

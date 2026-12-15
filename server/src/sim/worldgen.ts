@@ -844,6 +844,22 @@ const lavaSeaChunk = (out: Uint16Array) => {
 /** what a shore's top may be scorched from, and what a cut column's new top may be */
 const SOIL_TOPS = new Set<number>([B.grass_block, B.dirt, B.sand, B.red_sand, B.gravel, B.snowy_grass, B.snow_block, B.mud, B.moss_block, B.clay, B.stone, B.sandstone])
 
+/** snow and ice on an island: green ground instead (greenColumn) */
+const WINTRY = new Set<number>([B.snowy_grass, B.snow_block, B.packed_ice])
+
+/**
+ * an island's column green (the user, 2026-12-15: the islands bright green, like a picture of a bright
+ * green wood; a cold strip's island came out half white, snowy grass): snowy grass, snow and ice its
+ * top turn to grass, under it to dirt, and an ice spike over it goes
+ */
+const greenColumn = (out: Uint16Array, lx: number, lz: number, h: number) => {
+  for (let y = Math.min(HEIGHT - 1, h + 10); y > h; y--) if (out[index(lx, y, lz)] === B.packed_ice) out[index(lx, y, lz)] = B.air
+  for (let y = h; y >= Math.max(1, h - 4); y--) {
+    const i = index(lx, y, lz)
+    if (WINTRY.has(out[i])) out[i] = y === h ? B.grass_block : B.dirt
+  }
+}
+
 /** the island's shape on a generated chunk: the sea round it, its shore cut down, ponds at the shore filled */
 const shapeIsland = (out: Uint16Array, seed: number, isle: LavaIsland, ox: number, oz: number) => {
   const si = ctx(seed).si
@@ -857,6 +873,7 @@ const shapeIsland = (out: Uint16Array, seed: number, isle: LavaIsland, ox: numbe
         continue
       }
       const h = heights[lz * CHUNK + lx]
+      greenColumn(out, lx, lz, h)
       const cap = shoreCap(d)
       let top = h
       if (h > cap) {

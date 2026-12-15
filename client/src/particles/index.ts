@@ -30,6 +30,12 @@ const HEART = new THREE.Color(1.4, 0.15, 0.25)
 /** Thirsty Moss drinking: drops of water */
 const DROP = new THREE.Color(0.32, 0.56, 0.92)
 const HEART_PINK = new THREE.Color(1.6, 0.5, 0.7)
+/**
+ * a body falling apart (shatter): which part each piece comes from in turn, by size (network/playerModel.ts
+ * PARTS: 0 head, 1 torso, 2 and 3 arms, 4 and 5 legs), and the colours sampled from each part
+ */
+const SHATTER_PARTS = [1, 0, 4, 1, 5, 2, 1, 0, 3, 4, 1, 5]
+const PIECE_COLORS = 6
 
 export default class BlockParticles {
   readonly mesh: THREE.InstancedMesh
@@ -396,6 +402,45 @@ if (vTex.z > 0.5) {
           this.grav[i] = 1
           k++
         }
+    this.alive = MAX
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
+  }
+
+  /**
+   * A player or a bot killed: the body falls apart where it stood, at once (the user, 2026-12-15: no body
+   * left standing for seconds). Pieces of its own colours (`colors` from `at`: 6 for each of its six parts,
+   * network/playerModel.ts) start all through its parts (`boxes`, facing ry), burst out from its middle
+   * and up a little, fall, lie in a heap and blink out within about 2 s. As many as a broken block's
+   * crumbs (LOW 32, MEDIUM 48, HIGH 48), bigger; none with the particles off.
+   */
+  shatter(x: number, y: number, z: number, ry: number, colors: Float32Array, at: number, boxes: Float32Array) {
+    const n = Math.min(48, this.pieces())
+    if (n <= 0) return
+    const c = Math.cos(ry)
+    const s = Math.sin(ry)
+    for (let k = 0; k < n; k++) {
+      const i = this.slot()
+      const part = SHATTER_PARTS[k % SHATTER_PARTS.length]
+      const b = part * 6
+      const lx = boxes[b] + Math.random() * (boxes[b + 3] - boxes[b])
+      const ly = boxes[b + 1] + Math.random() * (boxes[b + 4] - boxes[b + 1])
+      const lz = boxes[b + 2] + Math.random() * (boxes[b + 5] - boxes[b + 2])
+      // the body's axes turned to where it faced (rotation about y by ry)
+      const ox = lx * c + lz * s
+      const oz = -lx * s + lz * c
+      this.pos[i * 3] = x + ox
+      this.pos[i * 3 + 1] = y + ly
+      this.pos[i * 3 + 2] = z + oz
+      this.vel[i * 3] = ox * 3.2 + (Math.random() - 0.5) * 1.6
+      this.vel[i * 3 + 1] = 1.4 + (ly - 0.9) * 1.2 + Math.random() * 2.6
+      this.vel[i * 3 + 2] = oz * 3.2 + (Math.random() - 0.5) * 1.6
+      this.life[i] = 0.7 + Math.min(1.3, 0.22 / (Math.random() * 0.9 + 0.1))
+      this.size[i] = 0.08 + Math.random() * 0.07
+      const p = at + (part * PIECE_COLORS + ((Math.random() * PIECE_COLORS) | 0)) * 3
+      this.splashColor.setRGB(colors[p], colors[p + 1], colors[p + 2])
+      this.mesh.setColorAt(i, this.splashColor)
+      this.grav[i] = 1
+    }
     this.alive = MAX
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
   }

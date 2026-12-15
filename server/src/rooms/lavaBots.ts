@@ -6,7 +6,17 @@
  * easy on purpose: slower than a player, slow to strike, softer blows (BOT_HIT), and they miss. Like a
  * player they spend the loot time mining (wood, stone, iron), make their tools and swords as they go
  * (stone, then iron), pick up what lies about (what the fallen dropped too) and keep blocks to climb
- * on; from PvP they come to fight, keeping inside the safe zone and over the lava.
+ * on; from PvP they come to fight, keeping inside the safe zone and over the lava. A fight looks like one
+ * (the user, 2026-12-15: they fight well, with the bots and with us, and are still easy to beat): close
+ * in, a bot circles its foe at CIRCLE (out of its own reach, in a player's), turning now and then, hops,
+ * dashes in when its swing is ready and steps back after the blow (the player's turn); struck by someone
+ * else it may turn on them; and only one bot goes for a player at a time (two may go for a bot).
+ * Half of them come onto the island with a bow and a few arrows (the user, 2026-12-15: bots shoot too;
+ * what the fallen drop is picked up as well): at a distance in plain sight a bot stands, draws and shoots
+ * (a softer arrow, never a full draw's critical one, its aim wobbling), VOLLEY times, then closes in.
+ * Half carry a shield in the off hand (the user, 2026-12-15: bots use shields too): circling, it is up
+ * about half the time (never in the dash, the blow or the step back: the player's turn, and a blow from
+ * the side gets past it), and it goes up a moment after its foe starts drawing a bow; slower behind it.
  *
  * A bot is a player in the room state (`players`: everyone sees it, can hit it and be hit by it), with
  * no browser: it is moved here on the server, one step each room step (10 a second), and what it does
@@ -15,7 +25,8 @@
  * and keep no room open (none are left once the last player leaves).
  */
 import { LOGS, SOLID, BLOCK_DEFS, B, canHarvest } from '../sim/blocks.ts'
-import { ACT_HURT, ACT_MINE, ACT_SPRINT, EYE_HEIGHT } from '../sim/constants.ts'
+import { ARROW_GRAVITY, ARROW_SPEED, OFFHAND, arrowFlight } from '../sim/combat.ts'
+import { ACT_BOW, ACT_GUARD, ACT_HURT, ACT_MINE, ACT_SPRINT, EYE_HEIGHT } from '../sim/constants.ts'
 import Inventory from '../sim/inventory.ts'
 import type { SimPlayer } from '../sim/mobs.ts'
 import { findPath } from '../sim/pathfind.ts'
@@ -36,11 +47,12 @@ const BOT_PREFIX = 'bot:'
 const WALK = 2.9
 const RUN = 3.9
 /**
- * a bot's blow, against a player's with the same weapon (in a Lava Survival room every swing after the
- * first lands at the session's tap strength, 0.6, for players and bots alike: a wooden sword's bot blow
- * is some 2.5, an iron one's 3.8, about one a second and a half, a third of them missing)
+ * a bot's blow, against a player's with the same weapon (its swings, a second and a half apart, are fully
+ * charged: a wooden sword's bot blow is some 2.5, an iron one's 3.8, a third of them missing). It was 0.7
+ * when the room's clock was held still and every swing after the first landed at the tap strength, 0.6;
+ * 0.42 = 0.7 x 0.6 keeps the bots' blows as they were now that the clock runs (sim/lava.ts LAVA_SKY_TIME)
  */
-const BOT_HIT = 0.7
+const BOT_HIT = 0.42
 /** seconds between swings (and a random part on top), the share of swings that miss, the pause before the first */
 const SWING_EVERY = 1.4
 const SWING_SPREAD = 0.7
@@ -49,11 +61,67 @@ const REACT = 0.6
 /** a swing reaches this far (eye to eye; a player's reach is 3 to the body) */
 const REACH = 2.7
 /** how near another must be to be chased: at first, and once the bot has a good sword or the fight is on a while */
-const HUNT_NEAR = 16
+const HUNT_NEAR = 24
 const HUNT_FAR = 44
+/** seconds after PvP opens that the bots start looking for fights */
+const HUNT_FROM = 3
 /** lower than this, a bot in a fight runs off for a while */
 const FLEE_BELOW = 6
 const FLEE_SECONDS = 4
+
+// ---- the fight close in
+/** this near (and about level): it moves round its foe on its own feet, not on a path */
+const CLOSE = 5
+/** it circles at this distance while its swing is not ready: out of its own REACH, in a player's (3.5 to the body) */
+const CIRCLE = 3.1
+/** circling speed (sideways, and in or out to CIRCLE); the dash in when the swing is ready is RUN */
+const STRAFE = 2.1
+/** after a blow it steps back this long (the player's turn to strike) */
+const BACK_OFF = 0.5
+/** it goes round the other way after this long (and a random part) */
+const TURN_EVERY = 0.9
+const TURN_SPREAD = 1.6
+/** a hop now and then (for the look: a bot strikes no harder in the air, never a critical blow) */
+const HOP_EVERY = 2.2
+const HOP_SPREAD = 3
+/** struck by another while it fights someone, it turns on them this often (when they are about as near) */
+const TURN_ON = 0.6
+/** a chase that has not come close in this long is given up (and that one left alone a while) */
+const CHASE_MOST = 14
+
+// ---- the bow
+/** this share of bots comes onto the island with a bow and some arrows (as if from a chest) */
+const BOW_SHARE = 0.5
+const ARROWS_MIN = 6
+const ARROWS_MAX = 12
+/** it shoots at a foe this far off (blocks), in plain sight, VOLLEY times at most before it closes in */
+const BOW_NEAR = 7
+const BOW_FAR = 26
+const VOLLEY = 3
+/** a draw (seconds, and a random part), and the pause after a shot (it goes on after them meanwhile) */
+const DRAW = 1.1
+const DRAW_SPREAD = 0.4
+const SHOT_GAP = 1.2
+/** a drawn bow is held this long (from the draw's start) for a clear shot, then let down */
+const DRAW_HOLD = 2.6
+/** its draw (under a full one: never a critical shot), the arrow's share of a player's, its aim's wobble (radians, at most) */
+const BOT_POWER = 0.9
+const BOT_ARROW = 0.35
+const AIM_WOBBLE = 0.12
+
+// ---- the shield
+/** this share of bots comes onto the island with a shield in the off hand (as if from a chest) */
+const SHIELD_SHARE = 0.5
+/** circling, the shield is up this long (and a random part), then down this long: about half the time up */
+const GUARD_UP = 0.9
+const GUARD_UP_SPREAD = 0.8
+const GUARD_DOWN = 0.7
+const GUARD_DOWN_SPREAD = 0.7
+/** its foe draws a bow: the shield goes up after this long (and a random part) */
+const GUARD_REACT = 0.45
+const GUARD_REACT_SPREAD = 0.5
+/** its speed behind the shield */
+const GUARD_SLOW = 0.6
 
 // ---- body
 const HP = 20
@@ -86,8 +154,9 @@ const MINE_REACH = 4.2
 /** a walk that gets no nearer by PROGRESS in STUCK_AFTER seconds is given up (a wall, a pit, a ledge) */
 const STUCK_AFTER = 3
 const PROGRESS = 0.3
-/** at most this many bots go for the same one at once (easy: no ganging up on a player) */
+/** at most this many bots go for the same bot at once, and for the same player (easy: no ganging up on a player) */
 const MOST_ON_ONE = 2
+const MOST_ON_PLAYER = 1
 /** one given up on in a fight is left alone this long (seconds) */
 const SKIP_FOE = 8
 
@@ -138,6 +207,27 @@ type Bot = {
   foe: string | null
   swingAt: number
   foeSince: number
+  /** close in: which way round it goes (1 or -1), when it turns, when its step back ends, its next hop, and
+   * whether it is circling now (it runs only in a dash or a chase) */
+  strafe: number
+  turnAt: number
+  backUntil: number
+  hopAt: number
+  circling: boolean
+  /** when it last was close to its foe (or took them on) */
+  metAt: number
+  /** given its bow (or not) on the island this round; a draw's start (0: none) and length, the next shot, shots at this foe */
+  armed: boolean
+  drawAt: number
+  drawFor: number
+  shotAt: number
+  volley: number
+  /** its shield up (the session's guard), the circling's spell of it up or down and when that turns, and when it
+   * raises it against a bow its foe draws (0: they draw none) */
+  guarding: boolean
+  guardSpell: boolean
+  guardNext: number
+  sawDraw: number
   /** an item lying about it goes for */
   item: number
   /** the last blow on it */
@@ -242,7 +332,7 @@ export class LavaBots {
     const b: Bot = {
       id, name, n, inv: new Inventory(), p, sim: { id, x: 0, y: 0, z: 0, dead: false, ry: 0 },
       health: HP, vy: 0, kx: 0, kz: 0, yaw: 0, pitch: 0, mode: 'idle', think: Math.random(), goal: null, path: [], pathI: 0, pathAt: -99,
-      mine: null, mineLeft: 0, foe: null, swingAt: 0, foeSince: 0, item: -1, lastHit: null, hurtAt: -99, regen: 0, stuck: 0, near: Infinity,
+      mine: null, mineLeft: 0, foe: null, swingAt: 0, foeSince: 0, strafe: Math.random() < 0.5 ? 1 : -1, turnAt: 0, backUntil: 0, hopAt: 0, circling: false, metAt: 0, armed: false, drawAt: 0, drawFor: 0, shotAt: 0, volley: 0, guarding: false, guardSpell: false, guardNext: 0, sawDraw: 0, item: -1, lastHit: null, hurtAt: -99, regen: 0, stuck: 0, near: Infinity,
       until: 0, skip: new Map(), skipItem: new Map(), skipFoe: new Map(), prog: Infinity, progAt: 0, climbTo: 0, climbAt: 0,
       respawn: 0, swings: 0
     }
@@ -284,6 +374,15 @@ export class LavaBots {
       b.skip.clear()
       b.skipItem.clear()
       b.skipFoe.clear()
+      // onto the island for the first time this round (after its starter kit): a bow and arrows, now and then
+      if (to === 'arena' && !b.armed) {
+        b.armed = true
+        if (Math.random() < BOW_SHARE) {
+          b.inv.add('bow', 1)
+          b.inv.add('arrow', ARROWS_MIN + Math.floor(Math.random() * (ARROWS_MAX - ARROWS_MIN + 1)))
+        }
+        if (Math.random() < SHIELD_SHARE && !b.inv.equip[OFFHAND]) b.inv.equip[OFFHAND] = { id: 'shield', count: 1 }
+      }
     }
   }
 
@@ -305,7 +404,16 @@ export class LavaBots {
     const b = this.find(id)
     if (!b || b.p.dead) return
     b.lastHit = { id: by, at: this.time }
-    if (b.mode !== 'fight' && b.mode !== 'flee' && this.match?.canHit(by)) this.fight(b, by)
+    if (!this.match?.canHit(by)) return
+    if (b.mode !== 'fight' && b.mode !== 'flee') return this.fight(b, by)
+    // in a fight with someone else: on the one who struck it now and then (when they are about as near)
+    if (b.mode === 'fight' && b.foe !== by && Math.random() < TURN_ON) {
+      const q = this.host.state.players.get(by)
+      const f = b.foe ? this.host.state.players.get(b.foe) : undefined
+      if (!q) return
+      const dq = Math.hypot(q.x - b.p.x, q.z - b.p.z)
+      if (!f || dq < Math.hypot(f.x - b.p.x, f.z - b.p.z) + 1.5) this.fight(b, by)
+    }
   }
 
   /** each room step */
@@ -331,9 +439,12 @@ export class LavaBots {
       p.ry = b.yaw
       p.rx = b.pitch
       p.held = b.inv.held?.id ?? ''
+      p.off = b.inv.offhand?.id ?? ''
       let act = 0
       if (b.mode === 'mine' && b.mineLeft > 0 && b.goal === null) act |= ACT_MINE
-      if (b.mode === 'fight' || b.mode === 'flee') act |= ACT_SPRINT
+      if ((b.mode === 'fight' && !b.circling) || b.mode === 'flee') act |= ACT_SPRINT
+      if (b.mode === 'fight' && b.drawAt > 0) act |= ACT_BOW
+      if (b.guarding) act |= ACT_GUARD
       if (this.time - b.hurtAt < 0.45) act |= ACT_HURT
       p.act = act
     }
@@ -400,6 +511,7 @@ export class LavaBots {
     // a climb runs its course (climbStep ends it)
     if (b.mode === 'climb') return
     if (b.skip.size + b.skipItem.size + b.skipFoe.size > 48) this.prune(b)
+    this.wearShield(b)
     // the lava close under the feet: climb (on blocks it carries), or get to higher ground
     if (feet < level + CLIMB_AT) {
       if (this.buildBlock(b)) return this.climb(b, level + CLIMB_AT + 0.4)
@@ -425,10 +537,17 @@ export class LavaBots {
     if (match.canHit(b.id)) {
       if (b.mode === 'fight' && b.foe && this.foeOk(b, b.foe, HUNT_FAR + 8)) {
         if (b.health <= FLEE_BELOW && Math.random() < 0.5) return this.flee(b)
+        // a long chase: someone much nearer instead (a bot after one that runs after another never catches it)
+        const f = this.host.state.players.get(b.foe)
+        const df = f ? Math.hypot(f.x - p.x, f.z - p.z) : 0
+        if (df > CLOSE + 3) {
+          const other = this.nearestFoe(b, df * 0.5)
+          if (other) return this.fight(b, other)
+        }
         return
       }
       const range = this.bestSword(b) !== 'wooden_sword' || t > PVP_AT + 60 ? HUNT_FAR : HUNT_NEAR
-      const foe = t > PVP_AT + 8 ? this.nearestFoe(b, range) : null
+      const foe = t > PVP_AT + HUNT_FROM ? this.nearestFoe(b, range) : null
       if (foe && b.health > FLEE_BELOW) return this.fight(b, foe)
     }
     if (b.mode === 'mine' && b.mine) return
@@ -477,6 +596,8 @@ export class LavaBots {
     b.goal = null
     b.path.length = 0
     b.mine = null
+    // out of a fight the shield goes down
+    if (mode !== 'fight') this.guard(b, false)
   }
   /**
    * Stuck on the way to a goal at feet height `goalY`: a roof over its head that stops a jump up is dug
@@ -521,17 +642,27 @@ export class LavaBots {
     this.setMode(b, mode)
     b.foe = null
     b.until = 0
+    b.drawAt = 0
+    b.sawDraw = 0
+    this.guard(b, false)
   }
 
   // ---- fighting
 
   private fight(b: Bot, foe: string) {
-    if (b.foe !== foe) b.swingAt = Math.max(b.swingAt, this.time + REACT)
+    if (b.foe !== foe) {
+      b.swingAt = Math.max(b.swingAt, this.time + REACT)
+      b.volley = 0
+      b.drawAt = 0
+    }
     this.setMode(b, 'fight')
     b.foe = foe
     b.foeSince = this.time
     b.stuck = 0
     b.near = Infinity
+    b.circling = false
+    b.hopAt = this.time + 1 + Math.random() * HOP_SPREAD
+    b.metAt = this.time
   }
 
   private flee(b: Bot) {
@@ -564,7 +695,8 @@ export class LavaBots {
     return dy < 9 && (q.x - b.p.x) ** 2 + (q.z - b.p.z) ** 2 < 64 && this.buildBlock(b) !== null
   }
 
-  /** the nearest it may fight: not one it gave up on lately, nor one MOST_ON_ONE other bots are on already */
+  /** the nearest it may fight: not one it gave up on lately, nor one enough other bots are on already
+   * (MOST_ON_ONE on a bot, MOST_ON_PLAYER on a player) */
   private nearestFoe(b: Bot, range: number) {
     let best: string | null = null
     let bestD = range * range
@@ -575,7 +707,7 @@ export class LavaBots {
       if (gave !== undefined && this.time - gave < SKIP_FOE) return
       let on = 0
       for (const o of this.list) if (o !== b && o.mode === 'fight' && o.foe === id) on++
-      if (on >= MOST_ON_ONE) return
+      if (on >= (isBotId(id) ? MOST_ON_ONE : MOST_ON_PLAYER)) return
       const d = (q.x - b.p.x) ** 2 + (q.z - b.p.z) ** 2
       if (d < bestD) {
         bestD = d
@@ -594,23 +726,52 @@ export class LavaBots {
     const dy = foe.y - p.y
     const d = Math.hypot(dx, dz)
     this.faceTo(b, dx, dy, dz)
+    // its foe drawing a bow: the shield goes up a moment later (shot at from further than the sword's reach)
+    if (foe.act & ACT_BOW) {
+      if (b.sawDraw === 0) b.sawDraw = this.time + GUARD_REACT + Math.random() * GUARD_REACT_SPREAD
+    } else b.sawDraw = 0
+    const arrows = b.sawDraw > 0 && this.time >= b.sawDraw && d > 3
+    // a bow at a distance (in plain sight): stand, draw, shoot
+    if (this.archery(b, foe, dx, dy, dz, d)) return
     this.select(b, this.bestSword(b))
-    if (d * d + dy * dy <= REACH * REACH) {
-      // close: strike now and then (and miss some)
-      if (this.time >= b.swingAt) {
-        b.swingAt = this.time + SWING_EVERY + Math.random() * SWING_SPREAD
-        this.swing(b)
-        if (Math.random() >= MISS) {
-          this.syncSim(b)
-          this.host.session.attackPlayer(b.sim, b.foe, b.inv, false, BOT_HIT)
-        }
+    const ready = this.time >= b.swingAt
+    const inReach = d * d + dy * dy <= REACH * REACH
+    // in reach with its swing ready: shield down, strike (and miss some), then a step back
+    if (ready && inReach) {
+      b.swingAt = this.time + SWING_EVERY + Math.random() * SWING_SPREAD
+      b.backUntil = this.time + BACK_OFF
+      this.guard(b, false)
+      this.swing(b)
+      if (Math.random() >= MISS) {
+        this.syncSim(b)
+        this.host.session.attackPlayer(b.sim, b.foe, b.inv, false, BOT_HIT)
       }
+    }
+    // near and about level with them: round them on its own feet
+    if (d < CLOSE && Math.abs(dy) < 1.6) {
+      this.duel(b, dt, dx, dz, d, this.time >= b.swingAt, arrows)
+      this.faceTo(b, dx, dy, dz)
+      b.goal = null
+      b.path.length = 0
+      b.stuck = 0
+      b.near = d
+      b.metAt = this.time
+      return
+    }
+    b.circling = false
+    if (this.time - b.metAt > CHASE_MOST) {
+      b.skipFoe.set(b.foe, this.time)
+      return this.drop(b, 'idle')
+    }
+    if (inReach) {
+      this.guard(b, false)
       b.stuck = 0
       return
     }
-    // after them: the way there now and then (they move)
+    // after them: the way there now and then (they move), behind the shield while they draw a bow at it
+    this.guard(b, arrows)
     if (!b.goal || this.time - b.pathAt > 0.8 || (b.goal.x - foe.x) ** 2 + (b.goal.z - foe.z) ** 2 > 4) this.aim(b, foe.x, foe.y - EYE_HEIGHT, foe.z)
-    this.follow(b, dt, RUN)
+    this.follow(b, dt, b.guarding ? RUN * GUARD_SLOW : RUN)
     // right under them (up a hill it cannot walk, on their tower): up a block at a time to them
     if (dy > 1.2 && d < 2.5 && b.stuck > 1 && b.vy === 0 && this.unstick(b, foe.y - EYE_HEIGHT)) return
     // given up on (and left alone a while) when it gets no nearer for a while
@@ -620,6 +781,150 @@ export class LavaBots {
     } else if ((b.stuck += dt) > 6) {
       b.skipFoe.set(b.foe, this.time)
       this.drop(b, 'idle')
+    }
+  }
+
+  /**
+   * A foe BOW_NEAR to BOW_FAR off in plain sight, with a bow and arrows: it stands, draws for DRAW and lets
+   * go (aimed at their middle, or their head when only that shows, and over the arrow's drop, wobbling up to
+   * AIM_WOBBLE either way), VOLLEY shots a foe; out of sight while it draws, it holds the bow drawn for a clear
+   * shot up to DRAW_HOLD. Between shots (SHOT_GAP) it goes on after them. True: it is at the bow this step.
+   */
+  private archery(b: Bot, foe: PlayerState, dx: number, dy: number, dz: number, d: number) {
+    const drawing = b.drawAt > 0
+    // a foe run off far after its shots were spent: a new volley
+    if (!drawing && b.volley >= VOLLEY && d > 14 && this.time > b.shotAt + 5) b.volley = 0
+    const can = b.volley < VOLLEY && d >= (drawing ? BOW_NEAR - 2 : BOW_NEAR) && d <= BOW_FAR && Math.abs(dy) < 10 && b.inv.count('arrow') > 0 && b.inv.count('bow') > 0
+    if (!can || (!drawing && this.time < b.shotAt)) {
+      b.drawAt = 0
+      return false
+    }
+    // how far under their eye it can see them (their middle, else their head), NaN: out of sight
+    const under = this.sightOf(b, foe)
+    if (!drawing) {
+      if (Number.isNaN(under)) return false
+      b.drawAt = this.time
+      b.drawFor = DRAW + Math.random() * DRAW_SPREAD
+    } else if (Number.isNaN(under) && this.time - b.drawAt > DRAW_HOLD) {
+      b.drawAt = 0
+      b.shotAt = this.time + 0.4
+      return false
+    }
+    this.select(b, 'bow')
+    this.guard(b, false)
+    b.goal = null
+    b.path.length = 0
+    b.stuck = 0
+    b.circling = true
+    b.metAt = this.time
+    if (this.time - b.drawAt < b.drawFor || Number.isNaN(under)) return true
+    // let go: at what it sees of them, over the drop on the way, with a wobble
+    const dist = Math.hypot(d, dy)
+    const t = dist / (ARROW_SPEED * arrowFlight(BOT_POWER))
+    const yaw = Math.atan2(dx, dz) + (Math.random() - Math.random()) * AIM_WOBBLE
+    const pitch = Math.atan2(dy - under + 0.5 * ARROW_GRAVITY * t * t, d) + (Math.random() - Math.random()) * AIM_WOBBLE
+    b.yaw = yaw
+    b.pitch = pitch
+    this.syncSim(b)
+    const c = Math.cos(pitch)
+    this.host.session.shoot(b.sim, Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c, BOT_POWER, b.inv, 0, BOT_ARROW)
+    b.drawAt = 0
+    b.shotAt = this.time + SHOT_GAP + Math.random() * 0.6
+    b.volley++
+    return true
+  }
+
+  /** where it can see them: 0.6 under their eye (their middle) or 0.15 (their head), NaN neither */
+  private sightOf(b: Bot, foe: PlayerState) {
+    if (this.clearShot(b, foe, 0.6)) return 0.6
+    if (this.clearShot(b, foe, 0.15)) return 0.15
+    return NaN
+  }
+  /** its shield up or down (only with one in the off hand): the session's guard, blocking from the front */
+  private guard(b: Bot, on: boolean) {
+    if (on && b.inv.offhand?.id !== 'shield') on = false
+    if (on === b.guarding) return
+    b.guarding = on
+    this.syncSim(b)
+    this.host.session.setGuard(b.sim, on, b.inv)
+  }
+  /** a shield it picked up goes into the empty off hand */
+  private wearShield(b: Bot) {
+    if (b.inv.equip[OFFHAND]) return
+    const i = b.inv.slots.findIndex(s => s?.id === 'shield')
+    if (i < 0) return
+    b.inv.equip[OFFHAND] = b.inv.slots[i]
+    b.inv.slots[i] = null
+    b.inv.changed()
+  }
+
+  /** nothing solid on the line from its eye to `under` below theirs */
+  private clearShot(b: Bot, foe: PlayerState, under: number) {
+    const w = this.host.world
+    const p = b.p
+    const tx = foe.x - p.x
+    const ty = foe.y - under - p.y
+    const tz = foe.z - p.z
+    const len = Math.hypot(tx, ty, tz)
+    const n = Math.ceil(len / 0.4)
+    for (let i = 1; i < n; i++) {
+      const k = i / n
+      if (SOLID[w.getBlock(Math.floor(p.x + tx * k), Math.floor(p.y + ty * k), Math.floor(p.z + tz * k))]) return false
+    }
+    return true
+  }
+
+  /**
+   * Close to its foe: round them sideways at CIRCLE (turning now and then), in at a run when its swing is
+   * ready, back for BACK_OFF after it, and a hop now and then. A block in the way: over it when there is
+   * room, else round the other way. Never off into the lava (move).
+   */
+  private duel(b: Bot, dt: number, dx: number, dz: number, d: number, ready: boolean, arrows: boolean) {
+    const ux = d > 0.01 ? dx / d : 1
+    const uz = d > 0.01 ? dz / d : 0
+    if (this.time >= b.turnAt) {
+      if (Math.random() < 0.65) b.strafe = -b.strafe
+      b.turnAt = this.time + TURN_EVERY + Math.random() * TURN_SPREAD
+    }
+    const back = this.time < b.backUntil
+    let inward: number
+    let speed = STRAFE
+    let side = 1
+    if (back) inward = -1
+    else if (ready) {
+      inward = 1
+      speed = RUN
+      side = 0.35
+    } else inward = Math.max(-1, Math.min(1, (d - CIRCLE) * 1.5))
+    b.circling = !ready || back
+    // the shield: up and down in spells while it circles (or against a bow drawn at it), never in the dash or the step back
+    if (this.time >= b.guardNext) {
+      b.guardSpell = !b.guardSpell
+      b.guardNext = this.time + (b.guardSpell ? GUARD_UP + Math.random() * GUARD_UP_SPREAD : GUARD_DOWN + Math.random() * GUARD_DOWN_SPREAD)
+    }
+    this.guard(b, !ready && !back && (b.guardSpell || arrows))
+    if (b.guarding) speed *= GUARD_SLOW
+    let mx = ux * inward - uz * b.strafe * side
+    let mz = uz * inward + ux * b.strafe * side
+    const m = Math.hypot(mx, mz) || 1
+    mx /= m
+    mz /= m
+    const step = speed * dt
+    const p = b.p
+    const x0 = p.x
+    const z0 = p.z
+    this.move(b, mx * step, mz * step)
+    const grounded = b.vy === 0 && this.onGround(b)
+    if (Math.abs(p.x - x0) + Math.abs(p.z - z0) < step * 0.3 && grounded) {
+      if (this.free(x0 + mx * 0.7, p.y - EYE_HEIGHT + 1.02, z0 + mz * 0.7)) b.vy = JUMP
+      else {
+        b.strafe = -b.strafe
+        b.turnAt = this.time + TURN_EVERY
+      }
+    }
+    if (this.time >= b.hopAt) {
+      b.hopAt = this.time + HOP_EVERY + Math.random() * HOP_SPREAD
+      if (grounded && b.vy === 0) b.vy = JUMP * 0.8
     }
   }
 
@@ -1040,8 +1345,10 @@ export class LavaBots {
     let feet = p.y - EYE_HEIGHT
     const surface = w.groundY(Math.floor(p.x), Math.floor(p.z), feet + 0.01) + 1
     if (b.vy > 0 || feet > surface + 0.001) {
+      // exact over the step (a jump at 10 steps a second, velocity first, topped out at 0.78 of a block: no
+      // step up a block was ever cleared); JUMP rises 1.15
+      let next = feet + b.vy * dt - 0.5 * GRAVITY * dt * dt
       b.vy -= GRAVITY * dt
-      let next = feet + b.vy * dt
       // a ceiling stops a jump
       if (b.vy > 0 && SOLID[w.getBlock(Math.floor(p.x), Math.floor(next + 1.8), Math.floor(p.z))]) {
         b.vy = 0

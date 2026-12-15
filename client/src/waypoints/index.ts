@@ -63,6 +63,13 @@ export default class Waypoints {
     this.emit(true)
   }
 
+  /** no "Death" waypoint (Lava Survival shows none: the user, 2026-12-15) */
+  clearDeath() {
+    if (!this.list.some(w => w.death)) return
+    this.list = this.list.filter(w => !w.death)
+    this.emit(true)
+  }
+
   /** the automatic "Death" waypoint (one, replaced every death) */
   setDeath(x: number, y: number, z: number) {
     this.list = this.list.filter(w => !w.death)

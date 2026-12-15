@@ -12,7 +12,6 @@ import {
   HOT_EVERY,
   HOT_HALF,
   LATE_JOIN_UNTIL,
-  LAVA_START,
   LOBBY_Y,
   POINTS_BOUNTY,
   POINTS_HOT,
@@ -26,6 +25,9 @@ import {
   arenaEditable,
   clockText,
   floodOn,
+  DOUBLE_END,
+  FLOOD_AT,
+  hotLine,
   hotOn,
   inBuildZone,
   insideZone,
@@ -1165,7 +1167,9 @@ export default class LavaMode {
     } else {
       // (the user, 2026-12-14: clear to everyone) the lava as how far under you it is, while you play
       const over = Math.floor(b.y - level)
-      if (t < LAVA_START) this.sideRow(0, 'lava', '', 'Lava rises in', clockText(LAVA_START - t + 0.99), 'ls-lava', 'Collect blocks: build up to stay above it')
+      // (the lava waits in the sea until the flood: when it comes, until the row under says it (from the
+      // end of double points); then how far under you it is)
+      if (t < DOUBLE_END) this.sideRow(0, 'lava', '', 'Lava floods in', clockText(FLOOD_AT - t + 0.99), 'ls-lava', 'Collect blocks: build up before it comes')
       else if (here && !this.control.survival.dead) {
         if (b.y < level) this.sideRow(0, 'lava', '', 'IN THE LAVA!', '', 'ls-lava ls-out', 'Jump out and build up, now!')
         else this.sideRow(0, 'lava', '', 'Lava below', over === 1 ? '1 block' : `${over} blocks`, over <= 3 ? 'ls-lava ls-out' : 'ls-lava', over <= 3 ? 'Too close: build up!' : '')
@@ -1191,6 +1195,14 @@ export default class LavaMode {
           this.sideRow(4, 'zone', '', say ? say[0] : z.label, z.left < 0 ? '' : clockText(z.left + 0.99), 'ls-next ls-zone', say ? say[1] : '')
         }
         shown = 5
+      } else {
+        // the hot zone (7:30-8:30, in the double points) in the zone's row, before the zone is up
+        const hz = hotLine(t)
+        if (hz) {
+          const say = NEXT_SAY[hz.label]
+          this.sideRow(4, 'lava', say[0], say[1], clockText(hz.left + 0.99), 'ls-next', say[2])
+          shown = 5
+        }
       }
     }
     for (let i = shown; i < SIDE_ROWS; i++) {
@@ -1200,20 +1212,22 @@ export default class LavaMode {
     }
     if (ls.board !== this.boardText) {
       this.boardText = ls.board
-      let rows: [string, number, number][] = []
+      let rows: [string, number, number, string?][] = []
       try {
         rows = ls.board ? JSON.parse(ls.board) : []
       } catch {
         rows = []
       }
       // (the user, 2026-12-15: not everyone's points) the round's first two on gold and silver, then you, lit,
-      // at your own place (after a dotted line when places are skipped)
-      const p = this.room?.state?.players?.get(this.room.sessionId)
+      // at your own place, however far down (after a dotted line when places are skipped). You by your
+      // session id (a server from before it was sent: by your name)
+      const sid = this.room?.sessionId ?? ''
+      const p = this.room?.state?.players?.get(sid)
       const me = p ? (p.displayName || p.username || '').trim() || 'Player' : ''
       let html = ''
       for (let i = 0; i < rows.length; i++) {
-        const [name, pts, alive] = rows[i]
-        const mine = name === me
+        const [name, pts, alive, id] = rows[i]
+        const mine = id ? id === sid : name === me
         if (i >= BOARD_TOP && !mine) continue
         html += `<li class="${alive ? '' : 'out'}${mine ? ' me' : ''}${mine && i > BOARD_TOP ? ' gap' : ''}"><i class="ls-rank r${i + 1}">${i + 1}</i><span>${escapeHtml(name)}</span>${mine ? '<em class="ls-you">YOU</em>' : ''}<b>${pts}</b></li>`
       }
@@ -1465,6 +1479,6 @@ const ZONE_SAY: Record<string, [string, string]> = {
   'Final zone': ['Final safe zone', 'Outside the zone hurts']
 }
 /** under POINTS: how points are won (the user asked what they are) */
-const POINTS_LEGEND = `Kill +${POINTS_KILL} (x2 in double points) · Bounty +${POINTS_BOUNTY} · Win +${POINTS_WIN}`
+const POINTS_LEGEND = `Kill +${POINTS_KILL} (x2 in double points) · Bounty +${POINTS_BOUNTY} · Hot zone +${POINTS_HOT} · Win +${POINTS_WIN}`
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
