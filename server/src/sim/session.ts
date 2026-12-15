@@ -424,6 +424,15 @@ export class GameSession {
   private drying = new Map<string, number>()
   /** world time in seconds (0 = first sunrise) */
   time = START_TIME
+  /**
+   * the time of day shown, when it is not the clock's (Lava Survival: always the same hour, sim/lava.ts
+   * LAVA_SKY_TIME; the clock runs on for everything timed): the weather and daylight go by it
+   */
+  skyTime: number | null = null
+  /** the time of day: the clock's, or the hour held (skyTime) */
+  get dayTime() {
+    return this.skyTime ?? this.time
+  }
   /** One Block mode (a GEN_VOID world): the islands (null in other worlds; ensureIsland / loadOneBlock make it) */
   oneBlock: OneBlock | null = null
   /** island blocks taken some other way than a break (blown up, pushed, washed away): owner -> world time it comes back */
@@ -480,9 +489,9 @@ export class GameSession {
     this.keepTrails(players)
     // a thunderstorm is dark enough for monsters out of doors (and townsfolk go in); rain puts out the undead
     const seed = this.world.seed
-    if (seed !== undefined) weatherAt(seed, this.time, this.weather)
+    if (seed !== undefined) weatherAt(seed, this.dayTime, this.weather)
     this.sim.wet = this.weather.rain
-    this.sim.tick(dt, players, isDaytime(this.time) && this.weather.storm <= 0.5)
+    this.sim.tick(dt, players, isDaytime(this.dayTime) && this.weather.storm <= 0.5)
     if (this.oneBlock && (this.isleWaves.length || this.isleRegen.size)) this.tickIsles()
     if (this.playerShots.length) this.landPlayerShots()
     this.circuits.update(dt)
@@ -1083,7 +1092,7 @@ export class GameSession {
   canSleep(p: SimPlayer, x: number, y: number, z: number): SleepCheck {
     if (!this.bedHead(x, y, z) || !this.inReach(p, x, y, z)) return 'far'
     // by day only in a thunderstorm
-    if (isDaytime(this.time) && this.weather.storm <= 0.5) return 'day'
+    if (isDaytime(this.dayTime) && this.weather.storm <= 0.5) return 'day'
     for (const m of this.sim.mobs.values()) {
       if (!MOB_DEFS[m.type].hostile) continue
       if (Math.abs(m.x - (x + 0.5)) <= 8 && Math.abs(m.z - (z + 0.5)) <= 8 && Math.abs(m.y - y) <= 5) return 'monsters'

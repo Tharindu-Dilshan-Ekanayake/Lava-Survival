@@ -27,6 +27,7 @@ import { ChatLimiter, cleanChat, type ChatLine } from '../sim/chat.ts'
 import { packSign } from '../sim/signs.ts'
 import { TEAM_MAX, islandView, type IslandView, type IsleList } from '../sim/oneblock.ts'
 import { LavaMatch } from './lavaMatch.ts'
+import { LAVA_SKY_TIME } from '../sim/lava.ts'
 import { LavaBots } from './lavaBots.ts'
 
 /** tick times kept for load tests (GET /api/stats): the last TICK_RING ticks */
@@ -44,8 +45,6 @@ const CHUNK_BURST = 1200
 const EMOTE_ID_RE = /^[a-f0-9]{24}$/i
 // simulation step (ms)
 const SIM_STEP = 100
-/** Lava Survival: the world clock stays at this time of day (late morning: bright, long shadows off) */
-const LAVA_DAY_TIME = 420
 const envNumber = (name: string, fallback: number) => {
   const v = Number(process.env[name])
   return Number.isFinite(v) && v > 0 ? v : fallback
@@ -1377,7 +1376,9 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.session.pvpGate = id => !!this.lava?.canHit(id)
       this.session.noDropsAt = (x, y, z) => !!this.lava?.noDrops(x, y, z)
       this.session.smeltOres = true
-      this.session.time = LAVA_DAY_TIME
+      // (always late morning: the hour held for the sky and weather, the clock running on from it)
+      this.session.time = LAVA_SKY_TIME
+      this.session.skyTime = LAVA_SKY_TIME
       this.lava = new LavaMatch({
         state: this.state,
         world: this.world,
@@ -1608,7 +1609,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.sleepTimer = 0
       return
     }
-    const morning = isDaytime(this.session.time)
+    const morning = isDaytime(this.session.dayTime)
     if (n < this.clients.length && !morning) {
       this.sleepTimer = 0
       return
@@ -1627,8 +1628,6 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     if (this.lava) {
       this.lava.tick(dt)
       this.bots?.tick(dt)
-      // always bright midday in the arena
-      this.session.time = LAVA_DAY_TIME
     }
     this.simPlayers.length = 0
     this.state.players.forEach((p, id) => {

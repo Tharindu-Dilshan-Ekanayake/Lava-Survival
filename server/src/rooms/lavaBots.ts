@@ -36,11 +36,12 @@ const BOT_PREFIX = 'bot:'
 const WALK = 2.9
 const RUN = 3.9
 /**
- * a bot's blow, against a player's with the same weapon (in a Lava Survival room every swing after the
- * first lands at the session's tap strength, 0.6, for players and bots alike: a wooden sword's bot blow
- * is some 2.5, an iron one's 3.8, about one a second and a half, a third of them missing)
+ * a bot's blow, against a player's with the same weapon (its swings, a second and a half apart, are fully
+ * charged: a wooden sword's bot blow is some 2.5, an iron one's 3.8, a third of them missing). It was 0.7
+ * when the room's clock was held still and every swing after the first landed at the tap strength, 0.6;
+ * 0.42 = 0.7 x 0.6 keeps the bots' blows as they were now that the clock runs (sim/lava.ts LAVA_SKY_TIME)
  */
-const BOT_HIT = 0.7
+const BOT_HIT = 0.42
 /** seconds between swings (and a random part on top), the share of swings that miss, the pause before the first */
 const SWING_EVERY = 1.4
 const SWING_SPREAD = 0.7

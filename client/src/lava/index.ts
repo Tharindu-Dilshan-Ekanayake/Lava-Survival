@@ -12,7 +12,6 @@ import {
   HOT_EVERY,
   HOT_HALF,
   LATE_JOIN_UNTIL,
-  LAVA_START,
   LOBBY_Y,
   POINTS_BOUNTY,
   POINTS_HOT,
@@ -26,6 +25,8 @@ import {
   arenaEditable,
   clockText,
   floodOn,
+  DOUBLE_END,
+  FLOOD_AT,
   hotOn,
   inBuildZone,
   insideZone,
@@ -1165,7 +1166,9 @@ export default class LavaMode {
     } else {
       // (the user, 2026-12-14: clear to everyone) the lava as how far under you it is, while you play
       const over = Math.floor(b.y - level)
-      if (t < LAVA_START) this.sideRow(0, 'lava', '', 'Lava rises in', clockText(LAVA_START - t + 0.99), 'ls-lava', 'Collect blocks: build up to stay above it')
+      // (the lava waits in the sea until the flood: when it comes, until the row under says it (from the
+      // end of double points); then how far under you it is)
+      if (t < DOUBLE_END) this.sideRow(0, 'lava', '', 'Lava floods in', clockText(FLOOD_AT - t + 0.99), 'ls-lava', 'Collect blocks: build up before it comes')
       else if (here && !this.control.survival.dead) {
         if (b.y < level) this.sideRow(0, 'lava', '', 'IN THE LAVA!', '', 'ls-lava ls-out', 'Jump out and build up, now!')
         else this.sideRow(0, 'lava', '', 'Lava below', over === 1 ? '1 block' : `${over} blocks`, over <= 3 ? 'ls-lava ls-out' : 'ls-lava', over <= 3 ? 'Too close: build up!' : '')

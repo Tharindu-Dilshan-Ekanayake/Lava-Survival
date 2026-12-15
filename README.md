@@ -137,17 +137,18 @@ is only the pause menu now.
   it has no buildings, villages or dig sites (its riches are the round's own). Walking off the edge is
   falling into the lava (the browser burns the player; the server burns down anyone deep in it or off the
   island). While everyone waits, the server makes the next island (36 chunks, 2 a step). What may be
-  built, the start spots, the red zone and the hot zone go with it; the lava climbs toward 5 blocks over
+  built, the start spots, the red zone and the hot zone go with it; the flood rises to 15 blocks over
   its highest ground (`islandPeak` in `server/src/sim/worldgen.ts`: the real land, the shore cut down;
-  the rough height the island is chosen by stood 5-13 blocks over it on many islands, and had the whole
-  island under the lava before the flood), 72% of the way there by the flood.
+  the rough height the island is chosen by stood 5-13 blocks over it on many islands).
 - **Green woods** (the user, 2026-12-15, with a picture of bright green woods; on 2026-12-14 the islands
   had been an Autumn biome with red, orange and yellow leaves). Every tree on an island, the land's own
   and the ones planted each round, is an oak or a birch (5 : 2 by where it stands, `islandWood` in
   `worldgen.ts`; no maples, whose own picture is orange; no cacti). The colours are the browser's: in a
   Lava Survival world (the lobby and the islands) grass and leaves are bright, clear greens whatever the
   climate (`LAVA_*` in `client/src/voxel/mesher.ts`; the climate's dry and olive tints made some islands
-  look brown), with a little variation by moisture. Held, dropped and broken grass and leaves, the item
+  look brown), with a little variation by moisture. No snow or ice on an island either: snowy grass, snow
+  and ice there turn to grass (dirt under it) and ice spikes go (`greenColumn` in `worldgen.ts`; a cold
+  strip's island had come out half white). Held, dropped and broken grass and leaves, the item
   icons and the minimap use the same greens (`TINT_RGB` in `hand`, `droppedBlocks`, `particles`;
   `TINTS` in `voxel/atlas.ts`). The grass top and leaf pictures have a crisper pixel speckle, and the
   grass side's green fringe is brighter (`voxel/textures.ts`). Nothing else changes: the same blocks and
@@ -176,7 +177,7 @@ is only the pause menu now.
   bands (LOOT as a gold tag; flashing while outside the zone); POINTS between dashed gold lines, places
   on gold and silver blocks, your own row lit. Rows are made once and each part is set only
   when it changes (5 times a second at most). In words anyone gets (the user, 2026-12-14: clear to
-  everyone): "Lava rises in", then "Lava below: 12 blocks" (how far under you, flashing with "Too close:
+  everyone): "Lava floods in" (until 9:00, when "Final flood in" takes it over), then "Lava below: 12 blocks" (how far under you, flashing with "Too close:
   build up!" at 3 or less, "Lava height" when you are not on the island), "Round time", "Players alive",
   "Fighting starts in", "Bounty ends in", "Double points end in", "Final flood in", "Red zone closes
   in". The lobby puts a small line under its rows saying what they mean, and under POINTS how points
@@ -237,9 +238,12 @@ is only the pause menu now.
     Chests are not saved in Lava Survival (no land is) and their contents go with the arena.
 - **Lava**: not blocks but a level (`lavaLevelAt`), drawn as one shader sheet (2 triangles, 352 x 352
   blocks, moved with the player so it always reaches past the farthest view: the lava sea runs to the
-  horizon). It waits 25 s just under sea level, climbs (72% of the way to just over the highest ground)
-  until 11:00, then the **final flood** rises evenly to the cap by 15:00 (`ROUND_SECONDS`), so nobody is
-  left over it by then; the round ends 25 s after it reached the cap at the latest.
+  horizon). It waits in the sea just under sea level, the island dry, until 11:00 (the user, 2026-12-15:
+  it filled the island too early; before, it climbed from 0:25 and was 72% of the way up the island by
+  11:00). Then the **final flood** rises evenly over the island to the cap by 15:00 (`ROUND_SECONDS`),
+  so nobody is left over it by then; the round ends 25 s after it reached the cap at the latest. On 12
+  test islands it rises 0.9-2 blocks every 10 s: half the land is under it by about 12:00, 90% by
+  12:06-12:57, all of it by 12:28-13:50.
   Feet under it burn (client `Control.lavaSheet`); the server burns down anyone left deep in it.
 - **Look**: the classic blocky-sandbox colours. The land: bright, clear greens for grass and leaves
   (Green woods, above), a periwinkle sky over a pale haze the land fades into (`sky/index.ts`; a
@@ -262,11 +266,11 @@ is only the pause menu now.
 
   | time | what |
   |---|---|
-  | 0:00-3:00 | loot (the lava starts climbing at 0:25) |
+  | 0:00-3:00 | loot (the lava stays in the sea round the island until 11:00) |
   | 3:00-6:00 | PvP opens with a **bounty**: the leader is marked with a beam, +3 for the kill; 10 s after one is claimed (or its player is out) the new leader is marked (`BOUNTY_AGAIN` in `lavaMatch.ts`) |
   | 6:00-9:00 | **double points**: a kill counts as two kills, +2 points and 2 on the round's kill count ("+2 Kill x2: counts as 2 kills") |
   | 9:00-10:45 | the **red zone** comes up and closes in slowly, stage after stage (below) |
-  | 11:00-15:00 | the **final flood**, up to the cap by 15:00 |
+  | 11:00-15:00 | the **final flood**: the lava leaves the sea and fills the island, up to the cap by 15:00 |
 
   Kill = 1 point, win = +5. Last player standing wins. The hot zone is not in this plan: `HOT_AT` never
   comes (its code, picture and sound stay; it was 6:00-7:00 in the 8:30 round before).
@@ -285,8 +289,9 @@ is only the pause menu now.
   the lobby's last 17 s so the round's start has nothing to work out). On 40 test rounds of the 8:30
   round (with the old, smaller circles) every circle had dry land when it closed, the final one on 37 (the other 3: flat islands, their
   highest ground +8 to +11; before this, the final circle was under the lava when it closed on 13 of 15).
-  The lava climbs the same share of the way by the flood in the 15 minute round, so the circles are
-  chosen the same way.
+  Now the lava waits in the sea until the flood, so every circle is all dry land when it closes (the
+  final one too: 448 of 448 columns on 42 test islands); with the dry land even, the final circle goes
+  to the highest ground, then the nearest the island's middle.
 
   | stage | closes | safe circle (radius) |
   |---|---|---|
@@ -341,7 +346,8 @@ is only the pause menu now.
   at its own rate, 16 kHz for the rumbles up to the context's for the bright ones). A wood block ticks
   each of the lobby's last 5 seconds, rising; the round starts on a big drum under a brass call. Each
   banner has its sound (`BANNER_SOUNDS` in `client/src/lava/index.ts`): the lava rising (a rumble,
-  thick bubbles bursting and spattering, the crust crackling), PvP (the war horn), bounty (two strikes
+  thick bubbles bursting and spattering, the crust crackling; its 0:25 banner is gone since 2026-12-15,
+  the lava now waiting until the flood), PvP (the war horn), bounty (two strikes
   of a bell, lower for the marked player), double points, hot zone, the red zone closing (the user,
   2026-12-15: the old two-tone horn sounded like a siren; now a wall of heat coming: two heartbeats on a
   big low drum under a dark swelling chord, its filter opening as it grows, and a rush of air rising with
@@ -721,6 +727,14 @@ All original or everyday names, every texture painted in code.
   - Checked on the server's own session code: hits standing at 25 and 30 (body) and 40 (head), walking
     away and running at the shooter at 25, a strafing runner led at 25 and 30; misses unled strafing,
     aimed 1.5 to the side, and turning back as it flies; a 0.4 s draw hits someone 18 blocks off.
+  - **In Lava Survival they never hit anyone until 2026-12-15** (the user: "arrows don't hit players").
+    The room held the world's clock at late morning every tick, so an arrow's landing on a player (its
+    flight time on) never came. Now the clock runs there as anywhere (`session.skyTime`: only the sky,
+    weather and daylight stay at `LAVA_SKY_TIME`, also in the browser's `main.ts`). In the game against
+    the bots: 5 arrows of 6 hit for 9-13.5 (the 6th hit the ground in front). The held clock had also
+    made every sword swing after the first a tap (0.6), kept potions from wearing off and shields from
+    coming up, and leaves from falling after a tree was cut; all work now. The bots' blows stay as they
+    were (`BOT_HIT` 0.42 = 0.7 x the old tap 0.6).
 - **Off hand**: any item (a shield, a torch, arrows); it shows at the lower left. **X** (or the
   ⇄ touch button, top right; not in Lava Survival) swaps it with the held item. Right-click with a hand that has no use
   there (a pickaxe, a sword, nothing) places the off-hand block: mine with a pickaxe and drop torches

@@ -28,6 +28,7 @@ import { isDrift } from '../../server/src/sim/drift.ts'
 import { OPAQUE, SOLID } from '../../server/src/sim/blocks.ts'
 import { ACT_BOW, ACT_EAT, ACT_GUARD, ACT_HURT, ACT_MINE, ACT_SIT, ACT_SNEAK, ACT_SPRINT, HEIGHT, SEA_LEVEL } from '../../server/src/sim/constants.ts'
 import { daylight, isDaytime } from '../../server/src/sim/time.ts'
+import { LAVA_SKY_TIME } from '../../server/src/sim/lava.ts'
 import GameWorld from './world'
 import { setBlockIconPainter, warmIcons } from './items'
 import { quality } from './bloxity/quality'
@@ -556,6 +557,11 @@ const caveDepth = (x: number, y: number, z: number) => {
   return sum / (CAVE_SAMPLES.length / 2)
 }
 world.renderer.onSound = (type, kind, x, y, z) => audio.playMobSound(type, kind, x, y, z)
+/**
+ * the time of day shown (sky, light, weather, ambience): the world's, or in Lava Survival always the same
+ * hour (the world's clock runs on there for all that is timed: effects, a swing's charge, an arrow)
+ */
+const skyTime = () => (lava.active ? LAVA_SKY_TIME : world.time)
 /** the ambience follows the place: a cave (no sky above, below sea level), else day or night */
 let placeTimer = 0
 const updatePlace = () => {
@@ -569,7 +575,8 @@ const updatePlace = () => {
       break
     }
   const cave = !open && y < SEA_LEVEL + 2
-  audio.setPlace(cave ? 'cave' : !open ? 'none' : isDaytime(world.time) ? 'day' : 'night', daylight(world.time))
+  const hour = skyTime()
+  audio.setPlace(cave ? 'cave' : !open ? 'none' : isDaytime(hour) ? 'day' : 'night', daylight(hour))
   // the rain overhead: muffled under a roof, faint deep in a cave
   const far = cave ? 0.2 : 1
   audio.setWeather(weather.rain * far, weather.snow * far, weather.now.storm * far, !open)
@@ -804,8 +811,9 @@ let lastTick = 0
   if (skyMood.cave < 0.001) skyMood.cave = 0
   isleMood(delta)
   weather.light = 0.3 + 0.7 * sky.daylight
-  weather.update(delta, now, world.time, terrain.world, ui.playing && terrain.active && !titleWorld?.active && !cinder && !drift, eye === 'air')
-  sky.update(titleWorld?.active ? titleWorld.view.time : world.time, terrain.radius, eye, skyMood, weather.sky)
+  const shownTime = skyTime()
+  weather.update(delta, now, shownTime, terrain.world, ui.playing && terrain.active && !titleWorld?.active && !cinder && !drift, eye === 'air')
+  sky.update(titleWorld?.active ? titleWorld.view.time : shownTime, terrain.radius, eye, skyMood, weather.sky)
   world.renderer.entityLight = Math.max(0.2, sky.ambient.intensity + sky.sunLight.intensity)
   setWaterView(control.eyeInWater)
   ui.setBurning(world.effects.burning)
